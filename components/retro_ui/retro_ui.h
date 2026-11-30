@@ -338,14 +338,6 @@ inline void db_bar(float db) {
   rect(1 + mid * 4 - 1, 44, 1, 11);
 }
 
-// Menu entry between fixed arrows: big if it fits between them, otherwise small.
-inline void item(const std::string &s) {
-  text("<", 0, 25, 2);
-  text(">", VW - 1, 25, 2, 2);
-  int scale = text_width(s.c_str(), 2) <= VW - 20 ? 2 : 1;
-  text(s.c_str(), 53, scale == 2 ? 25 : 23, scale, 1);
-}
-
 // Longest prefix of s that fits into maxw dots: cut at a space, or mid-word with a "."; the longer wins.
 inline std::string fit(const std::string &s, int maxw) {
   if (text_width(s.c_str(), 1) <= maxw) return s;
@@ -514,8 +506,12 @@ inline int dim_index(float seconds) {
   return best;
 }
 
+// The display dims only when idle: the home screen while nothing plays (stopped or paused) and the radio
+// is not busy. The dim time counts from the last input or from the moment the radio became idle.
+inline uint32_t idle_t0 = 0;  // set by render() on every frame that is not idle
 inline bool dimmed(const State &s) {
-  return s.dim_after > 0 && esphome::millis() - last_input > (uint32_t) (s.dim_after * 1000);
+  uint32_t since = esphome::millis() - std::max(last_input, idle_t0);
+  return s.dim_after > 0 && since > (uint32_t) (s.dim_after * 1000);
 }
 
 // The playing screen shows while something plays, or while a station connects.
@@ -535,7 +531,7 @@ inline std::vector<Entry> menu_entries(const State &s) {
   return e;
 }
 
-inline const char *const SETUP_ENTRIES[] = {"EQUALIZER", "DIM", "BRIGHTNESS", "GRID", "INFO"};
+inline const char *const SETUP_ENTRIES[] = {"EQUALIZER", "DIM", "BRIGHT", "GRID", "INFO"};
 inline const int SETUP_COUNT = 5, INFO_COUNT = 5;
 
 // ---------------- hooks from the core ----------------
@@ -888,7 +884,7 @@ inline void screen_menu(const State &s) {
   auto e = menu_entries(s);
   sel = std::min(sel, (int) e.size() - 1);
   status_row(s, "MENU");
-  item(e[sel].name);
+  big(e[sel].name);
   line(e[sel].text);
   index_bar(e.size(), sel);
 }
@@ -926,7 +922,7 @@ inline std::string dim_text(int sec) {
 
 inline void screen_setup(const State &s) {
   status_row(s, "SETUP");
-  item(SETUP_ENTRIES[sel]);
+  big(SETUP_ENTRIES[sel]);
   char buf[48];
   switch (sel) {
     case 0:
@@ -1014,8 +1010,7 @@ inline void screen_info(const State &s) {
       label = "UPTIME";
     }
   }
-  int scale = text_width(value.c_str(), 2) <= VW ? 2 : 1;
-  marquee(value.c_str(), scale == 2 ? 25 : 23, VW, scale, true);
+  big(value);
   line(label);
   if (sel == 1 && !std::isnan(s.rssi)) segments(54, 8, std::max(0, std::min(BANDS, (int) ((s.rssi + 95) * BANDS / 50))));
   else index_bar(INFO_COUNT, sel);
@@ -1112,11 +1107,11 @@ inline void render(esphome::display::Display &it) {
   State s = shared;
   if (screen != HOME && ms - last_input > MENU_TIMEOUT_MS) screen = HOME;
   if (ota_result == -1 && ms - ota_error_t > 5000) ota = false;
-  // While the radio works on something by itself (OTA update, Wi-Fi connection or setup, a station
-  // connecting) or plays, the display counts as in use: it stays bright, and the dim time starts
-  // afterwards.
+  // Busy: the radio works on something by itself (OTA update, Wi-Fi connection or setup, a station
+  // connecting). Idle: the home screen while nothing plays and the radio is not busy; only then it dims.
   bool busy = ota || !s.wifi || (!s.playing && ms < connect_until);
-  if (busy || (s.playing && !s.paused)) last_input = ms;
+  bool idle = screen == HOME && !busy && !(s.playing && !s.paused);
+  if (!idle) idle_t0 = ms;
   if (key_station >= 0 && ms - key_t0 >= PLAY_DELAY_MS) {
     play_request = key_station;
     key_station = -1;
@@ -1149,7 +1144,6 @@ inline void render(esphome::display::Display &it) {
   }
   paint(it, s.grid);
 
-  // Editing the standby brightness shows it; otherwise standby when dimmed.
   // Frame statistics, logged every 5 s.
   static uint32_t stat_t0 = 0, stat_frames = 0, stat_busy = 0, stat_max_gap = 0, last_frame = 0;
   uint32_t end = esphome::millis();
@@ -1164,7 +1158,8 @@ inline void render(esphome::display::Display &it) {
     stat_frames = stat_busy = stat_max_gap = 0;
   }
 
-  bool standby = !busy && ((screen == EDIT && edit == EDIT_BRIGHTNESS && edit_part == 1) || dimmed(s));
+  // Editing the standby brightness shows it.
+  bool standby = (screen == EDIT && edit == EDIT_BRIGHTNESS && edit_part == 1) || (idle && dimmed(s));
   set_backlight(standby ? s.bl_standby : s.bl_on);
 }
 
