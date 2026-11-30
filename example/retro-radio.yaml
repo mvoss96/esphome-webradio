@@ -1,5 +1,6 @@
-# Web radio on a LilyGO T-Display-S3 with the amber dot-matrix UI (ui/retro.yaml), a rotary encoder
-# and the two keys of the board as station up / down.
+# Web radio on a LilyGO T-Display-S3 with the amber dot-matrix UI (ui/retro.yaml). A rotary encoder sets
+# the volume (click mutes); the two keys of the board navigate: short press station or entry up / down,
+# long press menu / confirm and back.
 esphome:
   name: kuechenradio
   friendly_name: Küchenradio
@@ -32,8 +33,8 @@ packages:
     files:
       - core.yaml
       - ui/retro.yaml
-      - {path: inputs/encoder.yaml, vars: {a_pin: GPIO1, b_pin: GPIO2, button_pin: GPIO3}}
-      # Keys of the board: BOOT (GPIO0) up, IO14 down.
-      - {path: inputs/button.yaml, vars: {pin: GPIO0, action: ui_next}}
-      - {path: inputs/button.yaml, vars: {pin: GPIO14, action: ui_prev}}
+      - {path: inputs/encoder.yaml, vars: {a_pin: GPIO1, b_pin: GPIO2, button_pin: GPIO3, role: volume}}
+      # Keys of the board: BOOT (GPIO0) up / confirm, IO14 down / back.
+      - {path: inputs/button.yaml, vars: {pin: GPIO0, action: ui_next, hold: ui_enter}}
+      - {path: inputs/button.yaml, vars: {pin: GPIO14, action: ui_prev, hold: ui_back}}
     refresh: 10s

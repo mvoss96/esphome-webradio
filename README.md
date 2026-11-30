@@ -63,7 +63,7 @@ The firmware is split into packages:
 | `ui/lvgl.yaml` | The colour LVGL UI: display, fonts, pages, carousel, station logos, backlight, the `logos` flash partition. |
 | `ui/retro.yaml` | Amber dot-matrix UI for the LilyGO T-Display-S3 (display, backlight, screens from the `retro_ui` component); also defines `ui_next` / `ui_prev` for station keys. Example: `example/retro-radio.yaml`. |
 | `inputs/encoder.yaml` | Rotary encoder with push button; by default turn `ui_up` / `ui_down`, click `ui_enter`, hold `ui_back`. |
-| `inputs/button.yaml` | One push button that runs one action; include it once per button. |
+| `inputs/button.yaml` | One push button that runs one action, optionally a second one on a long press (`hold`, 600 ms); include it once per button. |
 
 The core calls a hook script `ui_<event>` whenever something a UI may show changes, for example
 `ui_play_started`, `ui_track_changed`, `ui_volume_changed` or `ui_ota_progress`. A UI package defines all of
