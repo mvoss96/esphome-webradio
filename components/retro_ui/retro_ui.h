@@ -578,14 +578,12 @@ inline bool close_volume() {
   return true;
 }
 
-// An input or a direct action: the display wakes. Returns true when it was dimmed, so the input only wakes.
-inline bool wake() {
+// An input or a direct action: the display wakes. The input acts as well, since a dimmed display stays
+// readable.
+inline void wake() {
   Guard g(lock);
-  State s = read();
-  bool was = dimmed(s);
   last_input = esphome::millis();
   forced_dim = false;
-  return was;
 }
 
 inline void ota_begin() {
@@ -604,12 +602,14 @@ inline void open_edit(const State &s, Edit e) {
   edit_old[1] = s.bl_standby;
 }
 
+// Lists wrap around at both ends; values in the edit screens stop at their limits.
 // Without Wi-Fi the boot screen shows and the inputs only wake the display.
 
 // Knob turn (ui_up / ui_down).
 inline void turn(int dir) {
   Guard g(lock);
-  if (ota || wake() || !read().wifi || (screen != HOME && close_volume())) return;
+  wake();
+  if (ota || !read().wifi || (screen != HOME && close_volume())) return;
   State s = read();
   switch (screen) {
     case HOME:
@@ -617,7 +617,7 @@ inline void turn(int dir) {
       volume_changed();
       break;
     case MENU:
-      sel = std::max(0, std::min((int) menu_entries(s).size() - 1, sel + dir));
+      sel = pmod(sel + dir, menu_entries(s).size());
       scroll_t0 = esphome::millis();
       break;
     case STATIONS:
@@ -625,11 +625,11 @@ inline void turn(int dir) {
       scroll_t0 = esphome::millis();
       break;
     case SETUP:
-      sel = std::max(0, std::min(SETUP_COUNT - 1, sel + dir));
+      sel = pmod(sel + dir, SETUP_COUNT);
       scroll_t0 = esphome::millis();
       break;
     case INFO:
-      sel = std::max(0, std::min(INFO_COUNT - 1, sel + dir));
+      sel = pmod(sel + dir, INFO_COUNT);
       scroll_t0 = esphome::millis();
       break;
     case EDIT:
@@ -657,7 +657,8 @@ inline void key(int dir) {
     turn(dir);
     return;
   }
-  if (wake() || !s.wifi || close_volume()) return;
+  wake();
+  if (!s.wifi || close_volume()) return;
   int n = station_count(s);
   if (n == 0 || (s.playing && s.source != RADIO)) return;
   if (!s.playing && esphome::millis() >= connect_until) {
@@ -673,7 +674,8 @@ inline void key(int dir) {
 // Knob click (ui_enter).
 inline void click() {
   Guard g(lock);
-  if (ota || wake() || !read().wifi || close_volume()) return;
+  wake();
+  if (ota || !read().wifi || close_volume()) return;
   State s = read();
   switch (screen) {
     case HOME:
@@ -734,7 +736,8 @@ inline void click() {
 // Knob hold (ui_back).
 inline void hold() {
   Guard g(lock);
-  if (ota || wake() || !read().wifi || close_volume()) return;
+  wake();
+  if (ota || !read().wifi || close_volume()) return;
   State s = read();
   switch (screen) {
     case HOME:
@@ -1118,9 +1121,10 @@ inline void render(esphome::display::Display &it) {
   if (screen != HOME && ms - last_input > MENU_TIMEOUT_MS) screen = HOME;
   if (ota_result == -1 && ms - ota_error_t > 5000) ota = false;
   // While the radio works on something by itself (OTA update, Wi-Fi connection or setup, a station
-  // connecting) the display counts as in use: it stays bright, and the dim time starts afterwards.
+  // connecting) or plays, the display counts as in use: it stays bright, and the dim time starts
+  // afterwards.
   bool busy = ota || !s.wifi || (!s.playing && ms < connect_until);
-  if (busy) {
+  if (busy || (s.playing && !s.paused)) {
     last_input = ms;
     forced_dim = false;
   }
