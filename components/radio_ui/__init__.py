@@ -10,7 +10,7 @@ CONF_SCREEN_HEIGHT = "screen_height"
 CONF_TILE_CENTER = "tile_center"
 CONF_TILE_SIDE = "tile_side"
 
-# Screen size as LVGL sees it and the carousel tile sizes; webradio.yaml sets them from its
+# Screen size as LVGL sees it and the carousel tile sizes; ui/lvgl.yaml sets them from its
 # substitutions. The defaults are the 160x128 layout.
 CONFIG_SCHEMA = cv.Schema(
     {

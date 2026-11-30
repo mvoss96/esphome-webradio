@@ -1,0 +1,21 @@
+# One push button to GND that runs an action when pressed. Include it once per button with vars:
+#
+#   files:
+#     - path: inputs/button.yaml
+#       vars: {pin: GPIO0, action: station_next}
+#
+# action is one of the actions listed at the top of core.yaml: ui_up, ui_down, ui_enter, ui_back,
+# volume_up, volume_down, station_next, station_prev, power_toggle.
+
+binary_sensor:
+  - platform: gpio
+    id: button_${action}
+    internal: true
+    pin:
+      number: ${pin}
+      mode: INPUT_PULLUP
+      inverted: true
+    filters:
+      - delayed_on: 20ms
+    on_press:
+      - script.execute: ${action}

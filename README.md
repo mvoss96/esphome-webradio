@@ -19,7 +19,7 @@ an ST7735 160×128 display and a rotary encoder with push button.
 | Rotary encoder | A GPIO38, B GPIO47, button GPIO21 |
 
 The display is used in landscape (LVGL rotation 270°). The ST7735 controller has 132×162 pixels of
-memory; `offset_*` and `pad_*` in `webradio.yaml` describe that window. With wrong pads a strip of
+memory; `offset_*` and `pad_*` in `ui/lvgl.yaml` describe that window. With wrong pads a strip of
 noise shows at one edge.
 
 ### Other displays
@@ -37,21 +37,81 @@ A package in [`displays/`](displays) sets these substitutions and replaces the d
 |------|---------|
 | [`displays/jd9853-296x240.yaml`](displays/jd9853-296x240.yaml) | JD9853 2.01" IPS 240×296 in landscape, wired like the ST7735 |
 
-Add it after `webradio.yaml`:
+Add it after `ui/lvgl.yaml`:
 
 ```yaml
 packages:
   webradio:
     url: https://github.com/mvoss96/esphome-webradio
-    files: [webradio.yaml, displays/jd9853-296x240.yaml]
+    files:
+      - core.yaml
+      - ui/lvgl.yaml
+      - displays/jd9853-296x240.yaml
+      - {path: inputs/encoder.yaml, vars: {a_pin: GPIO38, b_pin: GPIO47, button_pin: GPIO21}}
 ```
 
 Station logos are stored at the size the display shows them (74 px on 160×128, 137 px on
 296×240). After a display change they are loaded again.
 
+## Packages
+
+The firmware is split into packages:
+
+| File | Content |
+|------|---------|
+| `core.yaml` | Audio pipeline and equalizer, station list, Sendspin, AirPlay, media player, web page, Home Assistant actions, time, Wi-Fi and OTA. No display or input code. |
+| `ui/lvgl.yaml` | The colour LVGL UI: display, fonts, pages, carousel, station logos, backlight, the `logos` flash partition. |
+| `ui/retro.yaml` | Amber dot-matrix UI for the LilyGO T-Display-S3 (display, backlight, screens from the `retro_ui` component); also defines `ui_next` / `ui_prev` for station keys. Example: `example/retro-radio.yaml`. |
+| `inputs/encoder.yaml` | Rotary encoder with push button; by default turn `ui_up` / `ui_down`, click `ui_enter`, hold `ui_back`. |
+| `inputs/button.yaml` | One push button that runs one action; include it once per button. |
+
+The core calls a hook script `ui_<event>` whenever something a UI may show changes, for example
+`ui_play_started`, `ui_track_changed`, `ui_volume_changed` or `ui_ota_progress`. A UI package defines all of
+these scripts and decides there what to redraw. The full list, with parameters and when each one runs,
+is at the top of `core.yaml`.
+
+Inputs only call actions, so any button, the encoder or a Home Assistant automation can drive the radio:
+
+| Action | Effect |
+|--------|--------|
+| `ui_up`, `ui_down` | Next / previous entry; volume on the playing screen (defined by the UI package) |
+| `ui_enter`, `ui_back` | Confirm / one level back (defined by the UI package) |
+| `ui_next`, `ui_prev` | Keys up / down of `ui/retro.yaml`: station on the playing screen, otherwise like `ui_up` / `ui_down` |
+| `volume_up`, `volume_down` | Volume ±5 % |
+| `station_next`, `station_prev` | Next / previous station |
+| `mute_toggle` | Mute / unmute |
+| `power_toggle` | Stop, or play the last station |
+
+Each input is one entry with its pins and actions. Here the encoder only sets the volume and mutes,
+and four buttons navigate the UI:
+
+```yaml
+packages:
+  webradio:
+    url: https://github.com/mvoss96/esphome-webradio
+    files:
+      - core.yaml
+      - ui/lvgl.yaml
+      - path: inputs/encoder.yaml
+        vars: {a_pin: GPIO38, b_pin: GPIO47, button_pin: GPIO21, role: volume}
+      - {path: inputs/button.yaml, vars: {pin: GPIO1, action: ui_up}}
+      - {path: inputs/button.yaml, vars: {pin: GPIO2, action: ui_down}}
+      - {path: inputs/button.yaml, vars: {pin: GPIO3, action: ui_enter}}
+      - {path: inputs/button.yaml, vars: {pin: GPIO4, action: ui_back}}
+```
+
+`role` sets the encoder's actions:
+
+| `role` | Turn | Click | Hold |
+|--------|------|-------|------|
+| `navigate` (default) | `ui_up` / `ui_down` | `ui_enter` | `ui_back` |
+| `volume` | `volume_up` / `volume_down` | `mute_toggle` | `power_toggle` |
+
+`up`, `down`, `click` and `hold` in `vars` override single actions.
+
 ## Use
 
-Add the package to a device file, as in [`example/web-radio.yaml`](example/web-radio.yaml):
+Add the packages to a device file, as in [`example/web-radio.yaml`](example/web-radio.yaml):
 
 ```yaml
 esphome:
@@ -61,22 +121,26 @@ esphome:
 packages:
   webradio:
     url: https://github.com/mvoss96/esphome-webradio
-    files: [webradio.yaml]
+    files:
+      - core.yaml
+      - ui/lvgl.yaml
+      - {path: inputs/encoder.yaml, vars: {a_pin: GPIO38, b_pin: GPIO47, button_pin: GPIO21}}
 ```
 
-The package expects the device file (or another package) to provide `logger`, `api`, `ota`,
+The packages expect the device file (or another package) to provide `logger`, `api`, `ota`,
 `wifi` and two sensors with these ids, which the info page shows:
 
 - `wifi_signal_strength` (`wifi_signal` sensor)
 - `ip_address` (`wifi_info` text sensor)
 
-Tested with ESPHome 2026.10.1.
+Tested with ESPHome 2026.11.1.
 
 Per-device settings go under `substitutions:` in the device file:
 
 | Substitution | Default | Purpose |
 |--------------|---------|---------|
 | `highpass_frequency` | `90Hz` | Lowest frequency sent to the speaker; 90 Hz fits a Visaton FRS 8 M in a closed 1 l box. |
+| `i2s_lrclk_pin`, `i2s_bclk_pin`, `i2s_dout_pin` | `GPIO05`, `GPIO04`, `GPIO06` | I²S pins of the amplifier. |
 
 ## Operation
 
