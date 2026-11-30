@@ -488,7 +488,6 @@ inline Edit edit = EDIT_DIM;   // what EDIT changes
 inline int edit_part = 0;      // brightness: 0 on, 1 standby; EQ: band 0..2
 inline float edit_old[2] = {};  // values on entry, restored by hold
 inline uint32_t last_input = 0, volume_until = 0, toast_until = 0, connect_until = 0;
-inline bool forced_dim = false;  // "OFF" in the menu dims at once
 // Station chosen with the keys on the playing screen. It plays once no key was pressed for PLAY_DELAY_MS:
 // starting or cancelling a stream stalls the main loop for up to 2.5 s, and key presses during that time
 // are lost.
@@ -516,7 +515,7 @@ inline int dim_index(float seconds) {
 }
 
 inline bool dimmed(const State &s) {
-  return forced_dim || (s.dim_after > 0 && esphome::millis() - last_input > (uint32_t) (s.dim_after * 1000));
+  return s.dim_after > 0 && esphome::millis() - last_input > (uint32_t) (s.dim_after * 1000);
 }
 
 // The playing screen shows while something plays, or while a station connects.
@@ -533,7 +532,6 @@ inline std::vector<Entry> menu_entries(const State &s) {
   if (s.playing && s.source == AIRPLAY) e.push_back({"AIRPLAY", "BACK TO PLAYBACK"});
   if (s.playing && s.source == SENDSPIN) e.push_back({"SENDSPIN", "BACK TO PLAYBACK"});
   e.push_back({"SETUP", "SOUND, DISPLAY, INFO"});
-  e.push_back({"OFF", "STOP PLAYBACK"});
   return e;
 }
 
@@ -583,7 +581,6 @@ inline bool close_volume() {
 inline void wake() {
   Guard g(lock);
   last_input = esphome::millis();
-  forced_dim = false;
 }
 
 inline void ota_begin() {
@@ -691,11 +688,6 @@ inline void click() {
       } else if (name == "SETUP") {
         screen = SETUP;
         sel = 0;
-      } else if (name == "OFF") {
-        hooks.stop();
-        connect_until = 0;
-        screen = HOME;
-        forced_dim = true;
       } else {
         screen = HOME;
       }
@@ -753,7 +745,7 @@ inline void hold() {
       break;
     case STATIONS:
     case SETUP:
-      sel = screen == STATIONS ? 0 : (int) menu_entries(s).size() - 2;
+      sel = screen == STATIONS ? 0 : (int) menu_entries(s).size() - 1;
       screen = MENU;
       break;
     case INFO:
@@ -1124,10 +1116,7 @@ inline void render(esphome::display::Display &it) {
   // connecting) or plays, the display counts as in use: it stays bright, and the dim time starts
   // afterwards.
   bool busy = ota || !s.wifi || (!s.playing && ms < connect_until);
-  if (busy || (s.playing && !s.paused)) {
-    last_input = ms;
-    forced_dim = false;
-  }
+  if (busy || (s.playing && !s.paused)) last_input = ms;
   if (key_station >= 0 && ms - key_t0 >= PLAY_DELAY_MS) {
     play_request = key_station;
     key_station = -1;
