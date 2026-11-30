@@ -1117,6 +1117,13 @@ inline void render(esphome::display::Display &it) {
   State s = shared;
   if (screen != HOME && ms - last_input > MENU_TIMEOUT_MS) screen = HOME;
   if (ota_result == -1 && ms - ota_error_t > 5000) ota = false;
+  // While the radio works on something by itself (OTA update, Wi-Fi connection or setup, a station
+  // connecting) the display counts as in use: it stays bright, and the dim time starts afterwards.
+  bool busy = ota || !s.wifi || (!s.playing && ms < connect_until);
+  if (busy) {
+    last_input = ms;
+    forced_dim = false;
+  }
   if (key_station >= 0 && ms - key_t0 >= PLAY_DELAY_MS) {
     play_request = key_station;
     key_station = -1;
@@ -1164,7 +1171,7 @@ inline void render(esphome::display::Display &it) {
     stat_frames = stat_busy = stat_max_gap = 0;
   }
 
-  bool standby = ota ? false : (screen == EDIT && edit == EDIT_BRIGHTNESS && edit_part == 1) || dimmed(s);
+  bool standby = !busy && ((screen == EDIT && edit == EDIT_BRIGHTNESS && edit_part == 1) || dimmed(s));
   set_backlight(standby ? s.bl_standby : s.bl_on);
 }
 
