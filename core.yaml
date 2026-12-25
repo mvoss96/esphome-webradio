@@ -45,9 +45,6 @@
 #   station_prev
 #   mute_toggle               Mute or unmute.
 #   power_toggle              Stop what plays, or play the last station.
-#
-# The UI also keeps progress_live up to date (true while what plays has no end), which the web
-# page reports as "live".
 
 substitutions:
   # Lowest frequency sent to the speaker. 90 Hz suits a Visaton FRS 8 M in a closed 1 l box;
@@ -250,11 +247,11 @@ globals:
     restore_value: false
     initial_value: 'false'
 
-  # What plays has no end (a station, a live stream, or no length known). Set by the UI.
+  # What plays has no end (a station, a live stream, or no length known). Set by update_live.
   - id: progress_live
     type: bool
     restore_value: false
-    initial_value: 'false'
+    initial_value: 'true'
 
   # A Sendspin cover is available.
   - id: sendspin_has_cover
@@ -524,12 +521,14 @@ sensor:
     id: sendspin_progress
     internal: true
     on_value:
+      - script.execute: update_live
       - script.execute: ui_progress_changed
   - platform: sendspin
     type: track_duration
     id: sendspin_duration
     internal: true
     on_value:
+      - script.execute: update_live
       - script.execute: ui_track_changed
 
   # Position and length of the AirPlay track in ms.
@@ -538,12 +537,14 @@ sensor:
     id: airplay_progress
     internal: true
     on_value:
+      - script.execute: update_live
       - script.execute: ui_progress_changed
   - platform: airplay
     type: track_duration
     id: airplay_duration
     internal: true
     on_value:
+      - script.execute: update_live
       - script.execute: ui_track_changed
 
   # Memory diagnostics in KB, to see whether internal RAM or PSRAM runs low.
@@ -627,6 +628,9 @@ text_sensor:
             lambda: "return !id(radio_active) && !id(airplay_active);"
           then:
             - script.execute: ui_track_changed
+
+# Covers need the display component; the UI package adds the display, if there is one.
+display: []
 
 image:
   - platform: sendspin
@@ -878,6 +882,7 @@ script:
                   - globals.set:
                       id: airplay_active
                       value: 'false'
+                  - script.execute: update_live
                   - media_player.play_media:
                       id: media_player_sendspin
                       media_url: !lambda "return id(station_urls)[idx];"
@@ -890,6 +895,20 @@ script:
                       level: WARN
                       format: "No station at index %d"
                       args: [idx]
+
+  # Set progress_live. The length of a live stream grows with the position, so both are about equal
+  # whenever it changes. The last seconds of a track look the same; its length does not change there.
+  - id: update_live
+    then:
+      - lambda: |-
+          static float last_len = NAN;
+          const bool air = id(airplay_active);
+          const float pos = air ? id(airplay_progress).state : id(sendspin_progress).state;
+          const float len = air ? id(airplay_duration).state : id(sendspin_duration).state;
+          if (id(radio_active) || std::isnan(len) || len <= 0) id(progress_live) = true;
+          else if (len != last_len) id(progress_live) = std::fabs(len - pos) < 2000;
+          else if (len - pos >= 2000) id(progress_live) = false;
+          last_len = len;
 
   # The only writer of radio_active and airplay_active besides play_station: the source that plays or is
   # paused. A source only reports that while it has the speaker, so at most one does; while several do
@@ -914,4 +933,5 @@ script:
               id(airplay_active) = airplay;
               return true;
           then:
+            - script.execute: update_live
             - script.execute: ui_source_changed

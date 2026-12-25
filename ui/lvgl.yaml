@@ -458,7 +458,6 @@ script:
           };
           const lv_font_t *fonts[3] = {id(f24t)->get_lv_font(), id(f20t)->get_lv_font(), id(f16m)->get_lv_font()};
           std::string name, sub, source;
-          float duration = NAN, position = NAN;
           if (id(radio_active)) {
             const auto &names = id(station_names);
             const int idx = id(station_index);
@@ -471,8 +470,6 @@ script:
             sub = clean(air ? id(airplay_artist).state : id(sendspin_artist).state);
             if (air && name.empty()) name = "AirPlay";
             source = air ? clean(id(airplay_sender).state) : "Sendspin";
-            duration = air ? id(airplay_duration).state : id(sendspin_duration).state;
-            position = air ? id(airplay_progress).state : id(sendspin_progress).state;
           }
           // Background: the darkened, blurred cover, or the station logo for a station.
           if (id(backdrop_dirty)) {
@@ -489,10 +486,6 @@ script:
               lv_obj_add_flag(id(now_bg), LV_OBJ_FLAG_HIDDEN);
             }
           }
-          // Live streams report a length that grows with the position ("6:11 of 6:11"), so 0:00 remains.
-          // They and stations show only the playing bars; tracks with time remaining also the bar and time.
-          const bool live_stream = !std::isnan(duration) && !std::isnan(position) && std::fabs(duration - position) < 2000;
-          id(progress_live) = id(radio_active) || live_stream || std::isnan(duration) || duration <= 0;
           id(progress_shown) = true;
           // Hidden only while the volume row covers it completely (see swap_rows).
           if (id(progress_shown) && id(vol_row_pos) < 255) lv_obj_remove_flag(id(now_prog), LV_OBJ_FLAG_HIDDEN);
