@@ -212,7 +212,13 @@ only changes to the API need a new firmware.
 ## Home Assistant
 
 Optional. The radio does not reboot without an API connection; the info page and the web page show
-whether Home Assistant is connected. Actions:
+whether Home Assistant is connected.
+
+The media player entity carries the state, volume and mute only. What plays is in three text sensors,
+empty while nothing plays: "Quelle" (Radio, AirPlay or Sendspin), "Titel" and "Künstler" (of an AirPlay or
+Sendspin track). "Sender" is the station picked last, also while something else or nothing plays.
+
+Actions:
 
 - `esphome.<name>_set_stations` with `names`, `urls`, `logos` (lists of equal length)
 - `esphome.<name>_play_station` with `nummer` (1-based)

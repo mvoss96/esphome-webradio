@@ -60,7 +60,7 @@ substitutions:
 esphome:
   project:
     name: mvoss.web-radio
-    version: "1.22.0"
+    version: "1.23.0"
   on_boot:
     priority: -100
     then:
@@ -326,6 +326,18 @@ interval:
   - interval: 500ms
     then:
       - script.execute: check_source
+  # Report the playing track to Home Assistant, only when it changed.
+  - interval: 1s
+    then:
+      - lambda: |-
+          auto publish = [](text_sensor::TextSensor *sensor, const std::string &value) {
+            if (!sensor->has_state() || sensor->state != value) sensor->publish_state(value);
+          };
+          const bool on = id(is_now_playing), radio = id(radio_active), air = id(airplay_active);
+          const bool track = on && !radio;
+          publish(id(playing_source), !on ? "" : radio ? "Radio" : air ? "AirPlay" : "Sendspin");
+          publish(id(playing_title), !track ? "" : air ? id(airplay_title).state : id(sendspin_title).state);
+          publish(id(playing_artist), !track ? "" : air ? id(airplay_artist).state : id(sendspin_artist).state);
 
 ota:
   - platform: esphome
@@ -606,6 +618,20 @@ text_sensor:
     name: "Sender"
     id: current_station
     icon: mdi:radio
+
+  # What plays or is paused, for Home Assistant; empty while nothing does. Published by the 1 s interval.
+  - platform: template
+    name: "Quelle"
+    id: playing_source
+    icon: mdi:import
+  - platform: template
+    name: "Titel"
+    id: playing_title
+    icon: mdi:music-note
+  - platform: template
+    name: "Künstler"
+    id: playing_artist
+    icon: mdi:account-music
 
   - platform: sendspin
     type: title
