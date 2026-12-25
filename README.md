@@ -62,6 +62,7 @@ The firmware is split into packages:
 | `core.yaml` | Audio pipeline and equalizer, station list, Sendspin, AirPlay, media player, web page, Home Assistant actions, time, Wi-Fi and OTA. No display or input code. |
 | `ui/lvgl.yaml` | The colour LVGL UI: display, fonts, pages, carousel, station logos, backlight, the `logos` flash partition. |
 | `ui/retro.yaml` | Amber dot-matrix UI for the LilyGO T-Display-S3 (display, backlight, screens from the `retro_ui` component); also defines `ui_next` / `ui_prev` for station keys. Example: `example/retro-radio.yaml`. |
+| `ui/round.yaml` | Round colour LVGL UI for a GC9A01 1.28" 240×240 display (display, backlight, station logos, the `logos` flash partition, screens from the `round_ui` component). Example: `example/round-radio.yaml`. |
 | `inputs/encoder.yaml` | Rotary encoder with push button; by default turn `ui_up` / `ui_down`, click `ui_enter`, hold `ui_back`. |
 | `inputs/button.yaml` | One push button that runs one action, optionally a second one on a long press (`hold`, 600 ms); include it once per button. |
 
@@ -163,6 +164,18 @@ The equalizer page (Einstellungen → Equalizer) shows bass, mid and treble as s
 While the display is dimmed, the first input only wakes it. The dim time is a setting in the
 settings menu (and the Home Assistant entity "Display abdunkeln nach"); 0 turns dimming off.
 
+### Round UI
+
+`ui/round.yaml` uses the same pins as the ST7735; the backlight output on GPIO7 is not inverted.
+
+| Screen | Shows | Turn | Click | Hold |
+|--------|-------|------|-------|------|
+| Clock | Analog clock with date | Volume | Station list | – |
+| Now playing | Station: logo, name and volume ring. Track: cover, title, artist, progress bar and times; the volume ring appears after a change | Volume | Station list | Stop, then station list |
+| Station list | Five stations with logo and name, the selected one in the middle; a mark at the right edge shows the position in the list | Move | Play the station | Back to the clock or playing screen |
+
+It has no settings pages: equalizer and dim time are set on the web page or in Home Assistant.
+
 ## Web page
 
 `http://<radio>/` shows what the display shows: the playing station or source (AirPlay, Sendspin) with
@@ -209,8 +222,9 @@ whether Home Assistant is connected. Actions:
 | Component | Purpose |
 |-----------|---------|
 | `equalizer` | Speaker platform with biquad filters between the media player and the I²S speaker. |
-| `station_logos` | Looks up station logos (radio-browser.info), resizes them via wsrv.nl, stores them in the `logos` flash partition and scales only the logos on screen into four display buffers. |
+| `station_logos` | Looks up station logos (radio-browser.info), resizes them via wsrv.nl, stores them in the `logos` flash partition and scales only the logos on screen into display buffers (`slots`, default 4). |
 | `radio_ui` | C++ helpers for the LVGL pages: main menu carousel, playing background, page transition. |
+| `round_ui` | Screens and navigation of `ui/round.yaml`. |
 | `radio_web` | The web page and its API on ESPHome's web server. |
 
 ## Memory
