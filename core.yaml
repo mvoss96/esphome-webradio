@@ -60,22 +60,40 @@ substitutions:
 esphome:
   project:
     name: mvoss.web-radio
-    version: "1.23.0"
+    version: "1.23.1"
   on_boot:
-    priority: -100
-    then:
-      - script.execute: ui_boot
-      - lambda: |-
-          static const uint8_t silence[960] = {0};
-          id(i2s_speaker).play(silence, sizeof(silence));
-      - delay: 500ms
-      - lambda: id(i2s_speaker).stop();
-      # Restored EQ values do not run the number set_action, so apply them here.
-      - lambda: |-
-          id(speaker_eq).set_band_gain(1, -id(eq_bass).state);
-          id(speaker_eq).set_band_gain(2, id(eq_mid).state);
-          id(speaker_eq).set_band_gain(3, id(eq_treble).state);
-      - script.execute: load_stations
+    # Before the Sendspin component's setup (priority 200), which reserves the cover memory.
+    - priority: 600
+      then:
+        # The component has no option for max_image_bytes; its default of 128 KB takes 258 KB of PSRAM.
+        # The other fields repeat what it sets for sendspin_cover_slot. The limit is the size of the
+        # uncompressed cover; a larger file is refused.
+        - lambda: |-
+            id(sendspin_hub)->set_artwork_config({
+                .preferred_formats = {{
+                    .source = sendspin::SendspinImageSource::ALBUM,
+                    .format = sendspin::SendspinImageFormat::JPEG,
+                    .width = ${cover_size},
+                    .height = ${cover_size},
+                    .require_frame_done = true,
+                    .max_image_bytes = ${cover_size} * ${cover_size} * 3,
+                }},
+                .psram_stack = true,
+            });
+    - priority: -100
+      then:
+        - script.execute: ui_boot
+        - lambda: |-
+            static const uint8_t silence[960] = {0};
+            id(i2s_speaker).play(silence, sizeof(silence));
+        - delay: 500ms
+        - lambda: id(i2s_speaker).stop();
+        # Restored EQ values do not run the number set_action, so apply them here.
+        - lambda: |-
+            id(speaker_eq).set_band_gain(1, -id(eq_bass).state);
+            id(speaker_eq).set_band_gain(2, id(eq_mid).state);
+            id(speaker_eq).set_band_gain(3, id(eq_treble).state);
+        - script.execute: load_stations
 
 esp32:
   variant: ESP32S3
@@ -478,6 +496,8 @@ airplay:
   name: Web Radio
   task_stack_in_psram: true
   airplay2: true
+  # Cover kept in PSRAM for the Home app's tile; the default is 256 KB. The display's cover is separate.
+  remote_cover_size: 65536
 
 media_source:
   - platform: sendspin

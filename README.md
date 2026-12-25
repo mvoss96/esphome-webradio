@@ -237,7 +237,8 @@ Actions:
 
 The module has only 2 MB PSRAM. `psram: ignore_not_found` must stay at its default; with `false`
 ESPHome enables network buffers sized for 8 MB modules and allocations start failing while streaming.
-The Sendspin buffer is limited to 300 kB for the same reason.
+For the same reason `core.yaml` limits the Sendspin buffer to 300 kB, a Sendspin cover to its uncompressed
+size and the AirPlay cover kept for the Home app to 64 KB.
 
 The flash holds two 3 MB app partitions for OTA, the settings (NVS) and a 1.5 MB `logos` partition
 for station logos (one 12 KB record per logo, 128 records). Without that partition the logos
