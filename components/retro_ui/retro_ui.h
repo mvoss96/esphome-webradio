@@ -14,7 +14,6 @@
 #include "esphome/components/display/display.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
-#include "esphome/core/log.h"
 #include "esphome/core/time.h"
 #ifdef ESP_PLATFORM
 #include "freertos/FreeRTOS.h"
@@ -1144,20 +1143,6 @@ inline void render(esphome::display::Display &it) {
     volume_overlay(s);
   }
   paint(it, s.grid);
-
-  // Frame statistics, logged every 5 s.
-  static uint32_t stat_t0 = 0, stat_frames = 0, stat_busy = 0, stat_max_gap = 0, last_frame = 0;
-  uint32_t end = esphome::millis();
-  stat_busy += end - ms;
-  stat_frames++;
-  stat_max_gap = std::max(stat_max_gap, ms - last_frame);
-  last_frame = ms;
-  if (end - stat_t0 >= 5000) {
-    ESP_LOGI("retro", "%.1f fps, drawing %u ms per frame, longest gap %u ms", stat_frames * 1000.0f / (end - stat_t0),
-             (unsigned) (stat_busy / stat_frames), (unsigned) stat_max_gap);
-    stat_t0 = end;
-    stat_frames = stat_busy = stat_max_gap = 0;
-  }
 
   // Editing the standby brightness shows it.
   bool standby = (screen == EDIT && edit == EDIT_BRIGHTNESS && edit_part == 1) || (idle && dimmed(s));
