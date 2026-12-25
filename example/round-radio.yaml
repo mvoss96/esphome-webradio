@@ -1,0 +1,19 @@
+# Web radio with a round GC9A01 1.28" display (ui/round.yaml) and a rotary encoder, wired like the
+# web radio in web-radio.yaml.
+esphome:
+  name: rundes-radio
+  friendly_name: Rundes Radio
+
+packages:
+  # Logger, API, OTA and Wi-Fi.
+  common:
+    url: https://github.com/mvoss96/esphome-config
+    files: [generic-wifi.yaml, diagnostics.yaml]
+    refresh: 10s
+  webradio:
+    url: https://github.com/mvoss96/esphome-webradio
+    files:
+      - core.yaml
+      - ui/round.yaml
+      - {path: inputs/encoder.yaml, vars: {a_pin: GPIO38, b_pin: GPIO47, button_pin: GPIO21}}
+    refresh: 10s

@@ -99,7 +99,7 @@ script:
               s.pos_s = secs(id(sendspin_progress).state);
               s.len_s = secs(id(sendspin_duration).state);
             }
-            id(progress_live) = s.source == retro::RADIO || s.len_s <= 0;
+            if (id(progress_live)) s.len_s = 0;
             s.volume = p->volume;
             s.muted = p->is_muted();
             s.rssi = id(wifi_signal_strength).state;

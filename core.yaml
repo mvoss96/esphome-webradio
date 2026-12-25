@@ -45,9 +45,6 @@
 #   station_prev
 #   mute_toggle               Mute or unmute.
 #   power_toggle              Stop what plays, or play the last station.
-#
-# The UI also keeps progress_live up to date (true while what plays has no end), which the web
-# page reports as "live".
 
 substitutions:
   # Lowest frequency sent to the speaker. 90 Hz suits a Visaton FRS 8 M in a closed 1 l box;
@@ -63,22 +60,40 @@ substitutions:
 esphome:
   project:
     name: mvoss.web-radio
-    version: "1.22.0"
+    version: "1.23.1"
   on_boot:
-    priority: -100
-    then:
-      - script.execute: ui_boot
-      - lambda: |-
-          static const uint8_t silence[960] = {0};
-          id(i2s_speaker).play(silence, sizeof(silence));
-      - delay: 500ms
-      - lambda: id(i2s_speaker).stop();
-      # Restored EQ values do not run the number set_action, so apply them here.
-      - lambda: |-
-          id(speaker_eq).set_band_gain(1, -id(eq_bass).state);
-          id(speaker_eq).set_band_gain(2, id(eq_mid).state);
-          id(speaker_eq).set_band_gain(3, id(eq_treble).state);
-      - script.execute: load_stations
+    # Before the Sendspin component's setup (priority 200), which reserves the cover memory.
+    - priority: 600
+      then:
+        # The component has no option for max_image_bytes; its default of 128 KB takes 258 KB of PSRAM.
+        # The other fields repeat what it sets for sendspin_cover_slot. The limit is the size of the
+        # uncompressed cover; a larger file is refused.
+        - lambda: |-
+            id(sendspin_hub)->set_artwork_config({
+                .preferred_formats = {{
+                    .source = sendspin::SendspinImageSource::ALBUM,
+                    .format = sendspin::SendspinImageFormat::JPEG,
+                    .width = ${cover_size},
+                    .height = ${cover_size},
+                    .require_frame_done = true,
+                    .max_image_bytes = ${cover_size} * ${cover_size} * 3,
+                }},
+                .psram_stack = true,
+            });
+    - priority: -100
+      then:
+        - script.execute: ui_boot
+        - lambda: |-
+            static const uint8_t silence[960] = {0};
+            id(i2s_speaker).play(silence, sizeof(silence));
+        - delay: 500ms
+        - lambda: id(i2s_speaker).stop();
+        # Restored EQ values do not run the number set_action, so apply them here.
+        - lambda: |-
+            id(speaker_eq).set_band_gain(1, -id(eq_bass).state);
+            id(speaker_eq).set_band_gain(2, id(eq_mid).state);
+            id(speaker_eq).set_band_gain(3, id(eq_treble).state);
+        - script.execute: load_stations
 
 esp32:
   variant: ESP32S3
@@ -250,11 +265,11 @@ globals:
     restore_value: false
     initial_value: 'false'
 
-  # What plays has no end (a station, a live stream, or no length known). Set by the UI.
+  # What plays has no end (a station, a live stream, or no length known). Set by update_live.
   - id: progress_live
     type: bool
     restore_value: false
-    initial_value: 'false'
+    initial_value: 'true'
 
   # A Sendspin cover is available.
   - id: sendspin_has_cover
@@ -329,6 +344,18 @@ interval:
   - interval: 500ms
     then:
       - script.execute: check_source
+  # Report the playing track to Home Assistant, only when it changed.
+  - interval: 1s
+    then:
+      - lambda: |-
+          auto publish = [](text_sensor::TextSensor *sensor, const std::string &value) {
+            if (!sensor->has_state() || sensor->state != value) sensor->publish_state(value);
+          };
+          const bool on = id(is_now_playing), radio = id(radio_active), air = id(airplay_active);
+          const bool track = on && !radio;
+          publish(id(playing_source), !on ? "" : radio ? "Radio" : air ? "AirPlay" : "Sendspin");
+          publish(id(playing_title), !track ? "" : air ? id(airplay_title).state : id(sendspin_title).state);
+          publish(id(playing_artist), !track ? "" : air ? id(airplay_artist).state : id(sendspin_artist).state);
 
 ota:
   - platform: esphome
@@ -469,6 +496,8 @@ airplay:
   name: Web Radio
   task_stack_in_psram: true
   airplay2: true
+  # Cover kept in PSRAM for the Home app's tile; the default is 256 KB. The display's cover is separate.
+  remote_cover_size: 65536
 
 media_source:
   - platform: sendspin
@@ -524,12 +553,14 @@ sensor:
     id: sendspin_progress
     internal: true
     on_value:
+      - script.execute: update_live
       - script.execute: ui_progress_changed
   - platform: sendspin
     type: track_duration
     id: sendspin_duration
     internal: true
     on_value:
+      - script.execute: update_live
       - script.execute: ui_track_changed
 
   # Position and length of the AirPlay track in ms.
@@ -538,12 +569,14 @@ sensor:
     id: airplay_progress
     internal: true
     on_value:
+      - script.execute: update_live
       - script.execute: ui_progress_changed
   - platform: airplay
     type: track_duration
     id: airplay_duration
     internal: true
     on_value:
+      - script.execute: update_live
       - script.execute: ui_track_changed
 
   # Memory diagnostics in KB, to see whether internal RAM or PSRAM runs low.
@@ -606,6 +639,20 @@ text_sensor:
     id: current_station
     icon: mdi:radio
 
+  # What plays or is paused, for Home Assistant; empty while nothing does. Published by the 1 s interval.
+  - platform: template
+    name: "Quelle"
+    id: playing_source
+    icon: mdi:import
+  - platform: template
+    name: "Titel"
+    id: playing_title
+    icon: mdi:music-note
+  - platform: template
+    name: "Künstler"
+    id: playing_artist
+    icon: mdi:account-music
+
   - platform: sendspin
     type: title
     id: sendspin_title
@@ -627,6 +674,9 @@ text_sensor:
             lambda: "return !id(radio_active) && !id(airplay_active);"
           then:
             - script.execute: ui_track_changed
+
+# Covers need the display component; the UI package adds the display, if there is one.
+display: []
 
 image:
   - platform: sendspin
@@ -878,6 +928,7 @@ script:
                   - globals.set:
                       id: airplay_active
                       value: 'false'
+                  - script.execute: update_live
                   - media_player.play_media:
                       id: media_player_sendspin
                       media_url: !lambda "return id(station_urls)[idx];"
@@ -890,6 +941,20 @@ script:
                       level: WARN
                       format: "No station at index %d"
                       args: [idx]
+
+  # Set progress_live. The length of a live stream grows with the position, so both are about equal
+  # whenever it changes. The last seconds of a track look the same; its length does not change there.
+  - id: update_live
+    then:
+      - lambda: |-
+          static float last_len = NAN;
+          const bool air = id(airplay_active);
+          const float pos = air ? id(airplay_progress).state : id(sendspin_progress).state;
+          const float len = air ? id(airplay_duration).state : id(sendspin_duration).state;
+          if (id(radio_active) || std::isnan(len) || len <= 0) id(progress_live) = true;
+          else if (len != last_len) id(progress_live) = std::fabs(len - pos) < 2000;
+          else if (len - pos >= 2000) id(progress_live) = false;
+          last_len = len;
 
   # The only writer of radio_active and airplay_active besides play_station: the source that plays or is
   # paused. A source only reports that while it has the speaker, so at most one does; while several do
@@ -914,4 +979,5 @@ script:
               id(airplay_active) = airplay;
               return true;
           then:
+            - script.execute: update_live
             - script.execute: ui_source_changed
