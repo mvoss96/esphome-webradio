@@ -19,12 +19,12 @@ an ST7735 160×128 display and a rotary encoder with push button.
 | Rotary encoder | A GPIO38, B GPIO47, button GPIO21 |
 
 The display is used in landscape (LVGL rotation 270°). The ST7735 controller has 132×162 pixels of
-memory; `offset_*` and `pad_*` in `ui/lvgl.yaml` describe that window. With wrong pads a strip of
+memory; `offset_*` and `pad_*` in `ui/lvgl.yaml` and `ui/color.yaml` describe that window. With wrong pads a strip of
 noise shows at one edge.
 
 ### Other displays
 
-The layout is drawn for 160×128 and scaled to the display size in the substitutions
+The layout of `ui/lvgl.yaml` is drawn for 160×128 and scaled to the display size in the substitutions
 `screen_width` and `screen_height`: positions and widths by `sx` (width / 160), heights by `sy`
 (height / 128), fonts, radii and square parts such as the carousel tiles by the smaller of the two.
 `corner_inset` moves the top and bottom rows away from the sides on panels with rounded corners.
@@ -61,6 +61,7 @@ The firmware is split into packages:
 |------|---------|
 | `core.yaml` | Audio pipeline and equalizer, station list, Sendspin, AirPlay, media player, web page, Home Assistant actions, time, Wi-Fi and OTA. No display or input code. |
 | `ui/lvgl.yaml` | The colour LVGL UI: display, fonts, pages, carousel, station logos, backlight, the `logos` flash partition. |
+| `ui/color.yaml` | Colour field UI for the same display as `ui/lvgl.yaml`: every station fills the screen with the colour of its logo (display, backlight, station logos, the `logos` flash partition, screens from the `color_ui` component). Example: `example/color-radio.yaml`. |
 | `ui/retro.yaml` | Amber dot-matrix UI for the LilyGO T-Display-S3 (display, backlight, screens from the `retro_ui` component); also defines `ui_next` / `ui_prev` for station keys. Example: `example/retro-radio.yaml`. |
 | `ui/round.yaml` | Round colour LVGL UI for a GC9A01 1.28" 240×240 display (display, backlight, station logos, the `logos` flash partition, screens from the `round_ui` component). Example: `example/round-radio.yaml`. |
 | `inputs/encoder.yaml` | Rotary encoder with push button; by default turn `ui_up` / `ui_down`, click `ui_enter`, hold `ui_back`. |
@@ -164,6 +165,22 @@ The equalizer page (Einstellungen → Equalizer) shows bass, mid and treble as s
 While the display is dimmed, the first input only wakes it. The dim time is a setting in the
 settings menu (and the Home Assistant entity "Display abdunkeln nach"); 0 turns dimming off.
 
+### Colour field UI
+
+`ui/color.yaml` uses the same hardware as `ui/lvgl.yaml`; exchange the file name in the package list to switch.
+
+| Screen | Shows | Turn | Click | Hold |
+|--------|-------|------|-------|------|
+| Clock | Time and date | Volume | Station list | – |
+| Now playing | Station: its name on its colour. Track: cover, title, artist and remaining time on a colour of the cover; the lower part fills with the position | Volume | Station list | Stop, then station list |
+| Station list | One band per station in its colour; "Einstellungen" comes before the first station | Move | Play the station / settings | Back to the clock or playing screen |
+| Settings, Klang | Bands: sound, dim time, info; bass, mid and treble | Move | Open | Back |
+| Value | Volume, dim time or an equalizer band; the screen fills with the value | Change | Back (volume: station list) | Back (volume on the playing screen: stop) |
+
+The colour of a station is the strongest colour of its logo; a logo with only greys gives dark grey. While there is no
+logo, the name selects one of eight colours. Menus close after 20 s without input. The layout is fixed to 160×128;
+the packages in `displays/` do not apply to it.
+
 ### Round UI
 
 `ui/round.yaml` uses the same pins as the ST7735; the backlight output on GPIO7 is not inverted.
@@ -230,6 +247,7 @@ Actions:
 | `equalizer` | Speaker platform with biquad filters between the media player and the I²S speaker. |
 | `station_logos` | Looks up station logos (radio-browser.info), resizes them via wsrv.nl, stores them in the `logos` flash partition and scales only the logos on screen into display buffers (`slots`, default 4). |
 | `radio_ui` | C++ helpers for the LVGL pages: main menu carousel, playing background, page transition. |
+| `color_ui` | Screens and navigation of `ui/color.yaml`. |
 | `round_ui` | Screens and navigation of `ui/round.yaml`. |
 | `radio_web` | The web page and its API on ESPHome's web server. |
 

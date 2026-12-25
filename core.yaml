@@ -60,7 +60,7 @@ substitutions:
 esphome:
   project:
     name: mvoss.web-radio
-    version: "1.23.1"
+    version: "1.24.0"
   on_boot:
     # Before the Sendspin component's setup (priority 200), which reserves the cover memory.
     - priority: 600

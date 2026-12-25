@@ -1,0 +1,320 @@
+# Colour field UI of the web radio for the ST7735 160x128 display with a rotary encoder. Every station
+# fills the screen with the colour of its logo.
+# Use it after core.yaml together with an input package:
+# files: [core.yaml, ui/color.yaml, {path: inputs/encoder.yaml, vars: {...}}], see example/color-radio.yaml.
+# Screens and navigation are in components/color_ui/color_ui.cpp; this file connects them to the core.
+
+substitutions:
+  # Side of the stored logos and covers in pixels, ART in color_ui.h.
+  cover_size: "74"
+
+esp32:
+  # Storage for station logos. ESPHome shrinks the two app partitions to make room.
+  partitions:
+    - name: logos
+      type: data
+      subtype: spiffs
+      size: 0x180000
+
+external_components:
+  - source: github://mvoss96/esphome-webradio@main
+    components: [station_logos, color_ui]
+    refresh: 10s
+
+# The UI only reads a logo's colour, so one display buffer is enough.
+station_logos:
+  id: logos
+  size: ${cover_size}
+  slots: 1
+
+color_ui:
+
+spi:
+  clk_pin: GPIO16
+  mosi_pin: GPIO15
+
+display:
+  - platform: mipi_spi
+    id: tft_display
+    model: ST7735
+    data_rate: 40MHz
+    dimensions:
+      height: 160
+      width: 128
+      offset_height: 1
+      offset_width: 2
+      # Controller memory is 132x162. With 270 degree rotation the driver uses
+      # pad_height as the horizontal offset, so both pads must match the panel.
+      pad_height: 1
+      pad_width: 2
+    cs_pin: GPIO17
+    dc_pin: GPIO18
+    reset_pin: GPIO08
+
+output:
+  - platform: ledc
+    inverted: true
+    pin: GPIO07
+    id: output_blk
+
+light:
+  # Controlled by the firmware only (dim after "Display abdunkeln nach"), not shown in Home Assistant.
+  - platform: monochromatic
+    name: "LCD Backlight"
+    id: tft_backlight
+    internal: true
+    output: output_blk
+    restore_mode: RESTORE_DEFAULT_ON
+    default_transition_length: 0s
+
+font:
+  - {file: "gfonts://Barlow Semi Condensed@700", id: color_b58, size: 58, bpp: 4, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Barlow Semi Condensed@700", id: color_b46, size: 46, bpp: 4, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Barlow Semi Condensed@700", id: color_b35, size: 35, bpp: 4, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Barlow Semi Condensed@700", id: color_b29, size: 29, bpp: 4, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Barlow Semi Condensed@700", id: color_b25, size: 25, bpp: 4, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Barlow Semi Condensed@700", id: color_b21, size: 21, bpp: 4, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Barlow Semi Condensed@700", id: color_b17, size: 17, bpp: 4, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Barlow Semi Condensed@500", id: color_m17, size: 17, bpp: 4, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Barlow Semi Condensed@500", id: color_m15, size: 15, bpp: 4, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Barlow Semi Condensed@700", id: color_n92, size: 92, bpp: 4, glyphs: "0123456789"}
+  - {file: "gfonts://Barlow Semi Condensed@700", id: color_n74, size: 74, bpp: 4, glyphs: "0123456789:+-."}
+
+lvgl:
+  displays: tft_display
+  rotation: 270
+  default_font: color_m15
+  pages:
+    - id: color_page
+
+text_sensor:
+  - platform: wifi_info
+    ssid:
+      id: wifi_ssid
+      internal: true
+
+globals:
+  # True while the display is dimmed; the first knob input then only wakes it.
+  - id: display_dimmed
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+
+interval:
+  - interval: 40ms
+    then:
+      - lambda: |-
+          if (id(logos)->take_changed()) color_ui::logos_changed();
+          color_ui::sync();
+
+script:
+  ######## Hooks called by core.yaml ########
+
+  # Connect the UI to the core and show the startup screen.
+  - id: ui_boot
+    then:
+      - lambda: |-
+          color_ui::hooks.read = []() {
+            color_ui::State s;
+            auto *p = id(media_player_sendspin);
+            s.wifi = id(wifi_connected);
+            s.wifi_setup = wifi::global_wifi_component->is_ap_active();
+            s.ap_ssid = std::string(wifi::global_wifi_component->get_ap().get_ssid().c_str());
+            s.playing = id(is_now_playing);
+            s.paused = p->state == media_player::MEDIA_PLAYER_STATE_PAUSED;
+            // The core keeps radio_active and airplay_active after the end.
+            s.source = !s.playing           ? color_ui::NONE
+                       : id(radio_active)   ? color_ui::RADIO
+                       : id(airplay_active) ? color_ui::AIRPLAY
+                                            : color_ui::SENDSPIN;
+            s.station = id(station_index);
+            s.stations = &id(station_names);
+            float pos = NAN, len = NAN;
+            if (s.source == color_ui::AIRPLAY) {
+              s.title = id(airplay_title).state;
+              s.artist = id(airplay_artist).state;
+              pos = id(airplay_progress).state;
+              len = id(airplay_duration).state;
+            } else if (s.source == color_ui::SENDSPIN) {
+              s.title = id(sendspin_title).state;
+              s.artist = id(sendspin_artist).state;
+              pos = id(sendspin_progress).state;
+              len = id(sendspin_duration).state;
+            }
+            s.pos_s = std::isnan(pos) ? 0 : pos / 1000;
+            s.len_s = std::isnan(len) ? 0 : len / 1000;
+            s.live = id(progress_live);
+            s.volume = p->volume;
+            s.muted = p->is_muted();
+            const auto now = id(ha_time).now();
+            s.time_valid = now.is_valid();
+            if (s.time_valid) {
+              s.hour = now.hour;
+              s.minute = now.minute;
+              s.day = now.day_of_month;
+              s.month = now.month;
+              s.weekday = now.day_of_week - 1;
+            }
+            return s;
+          };
+          color_ui::hooks.millis = []() -> uint32_t { return millis(); };
+          color_ui::hooks.play = [](int i) { id(play_station)->execute(i); };
+          color_ui::hooks.volume_step = [](int dir) { id(volume_step)->execute(dir); };
+          color_ui::hooks.stop = []() {
+            id(media_player_sendspin)->make_call().set_command(media_player::MEDIA_PLAYER_COMMAND_STOP).perform();
+          };
+          color_ui::hooks.get = [](color_ui::Setting k) -> float {
+            return (k == color_ui::DIM    ? id(dim_after)
+                    : k == color_ui::BASS ? id(eq_bass)
+                    : k == color_ui::MID  ? id(eq_mid)
+                                          : id(eq_treble))->state;
+          };
+          color_ui::hooks.set = [](color_ui::Setting k, float x) {
+            auto call = (k == color_ui::DIM    ? id(dim_after)
+                         : k == color_ui::BASS ? id(eq_bass)
+                         : k == color_ui::MID  ? id(eq_mid)
+                                               : id(eq_treble))->make_call();
+            call.set_value(x);
+            call.perform();
+          };
+          color_ui::hooks.info = []() -> std::vector<std::pair<std::string, std::string>> {
+            const float rssi = id(wifi_signal_strength).state;
+            return {{"WLAN", id(wifi_ssid).state},
+                    {"Signal", std::isnan(rssi) ? "-" : std::to_string((int) rssi) + " dBm"},
+                    {"IP", id(ip_address).state},
+                    {"Home Assistant", api::global_api_server->is_connected() ? "ja" : "nein"},
+                    {"Sender", std::to_string(id(station_names).size())},
+                    {"Version", ESPHOME_PROJECT_VERSION}};
+          };
+          color_ui::hooks.logo = [](int station) { return id(logos)->get(0, station, color_ui::ART, false); };
+          color_ui::hooks.cover = []() -> const lv_image_dsc_t * {
+            if (id(airplay_active)) return id(airplay_has_cover) ? id(airplay_cover)->get_lv_image_dsc() : nullptr;
+            return id(sendspin_has_cover) ? id(sendspin_cover_art)->get_lv_image_dsc() : nullptr;
+          };
+          color_ui::start(id(color_page)->obj, {id(color_b58)->get_lv_font(), id(color_b46)->get_lv_font(),
+                                                id(color_b35)->get_lv_font(), id(color_b29)->get_lv_font(),
+                                                id(color_b25)->get_lv_font(), id(color_b21)->get_lv_font(),
+                                                id(color_b17)->get_lv_font(), id(color_m17)->get_lv_font(),
+                                                id(color_m15)->get_lv_font(), id(color_n92)->get_lv_font(),
+                                                id(color_n74)->get_lv_font()});
+      - script.execute: display_wake
+
+  # The screens read the state of the core on every sync; most hooks have nothing left to do.
+  - id: ui_wifi_connected
+    then: []
+  - id: ui_time_changed
+    then: []
+
+  - id: ui_stations_loaded
+    then:
+      - lambda: |-
+          id(logos)->load(id(station_names), id(station_urls), id(station_logo_urls));
+          color_ui::logos_changed();
+
+  - id: ui_station_selected
+    parameters:
+      started: bool
+    then:
+      - lambda: color_ui::station_selected();
+      - script.execute: display_wake
+
+  - id: ui_source_changed
+    then:
+      - lambda: color_ui::cover_changed();
+
+  - id: ui_play_started
+    then:
+      - script.execute: display_wake
+
+  - id: ui_paused
+    then: []
+  - id: ui_idle
+    then: []
+
+  - id: ui_volume_changed
+    then:
+      - lambda: color_ui::volume_changed();
+
+  - id: ui_track_changed
+    then: []
+  - id: ui_progress_changed
+    then: []
+
+  - id: ui_cover_changed
+    then:
+      - lambda: color_ui::cover_changed();
+
+  - id: ui_setting_changed
+    then: []
+
+  # The main loop stalls during the upload, so the light would only take effect afterwards.
+  # Set the backlight output directly.
+  - id: ui_ota_begin
+    then:
+      - script.stop: display_wake
+      - lambda: |-
+          id(output_blk).set_level(1.0f);
+          color_ui::ota_begin();
+
+  - id: ui_ota_progress
+    parameters:
+      percent: float
+    then:
+      - lambda: color_ui::ota_progress(percent);
+
+  - id: ui_ota_end
+    then:
+      - lambda: color_ui::ota_end();
+
+  - id: ui_ota_error
+    then:
+      - lambda: color_ui::ota_error();
+      - script.execute: display_wake
+
+  - id: ui_wake
+    then:
+      - script.execute: display_wake
+
+  ######## Backlight ########
+
+  # Full brightness, dimmed again after "Display abdunkeln nach".
+  - id: display_wake
+    mode: restart
+    then:
+      - globals.set:
+          id: display_dimmed
+          value: 'false'
+      - light.turn_on:
+          id: tft_backlight
+          brightness: 100%
+      - if:
+          condition:
+            lambda: "return id(dim_after).state > 0;"
+          then:
+            - delay: !lambda "return (uint32_t) id(dim_after).state * 1000;"
+            - globals.set:
+                id: display_dimmed
+                value: 'true'
+            - light.turn_on:
+                id: tft_backlight
+                brightness: 30%
+                transition_length: 1s
+
+  ######## Navigation actions, called by the input packages (inputs/) ########
+
+  - id: ui_up
+    then:
+      - lambda: "if (!id(display_dimmed)) color_ui::turn(1);"
+      - script.execute: display_wake
+  - id: ui_down
+    then:
+      - lambda: "if (!id(display_dimmed)) color_ui::turn(-1);"
+      - script.execute: display_wake
+  - id: ui_enter
+    then:
+      - lambda: "if (!id(display_dimmed)) color_ui::click();"
+      - script.execute: display_wake
+  - id: ui_back
+    then:
+      - lambda: "if (!id(display_dimmed)) color_ui::hold();"
+      - script.execute: display_wake
