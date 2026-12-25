@@ -732,6 +732,7 @@ inline void hold() {
       if (s.source == RADIO && (s.playing || esphome::millis() < connect_until)) {
         hooks.stop();
         connect_until = 0;
+        key_station = play_request = -1;  // a station chosen just before must not start now
       } else if (s.playing) {
         hooks.pause_toggle();
       }
