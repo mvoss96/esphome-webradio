@@ -1,0 +1,60 @@
+# Rotary encoder with push button. Include it with vars for the pins and, optionally, other actions:
+#
+#   files:
+#     - path: inputs/encoder.yaml
+#       vars: {a_pin: GPIO38, b_pin: GPIO47, button_pin: GPIO21}
+#
+# role sets the actions (see the top of core.yaml) for turning, click and hold (800 ms):
+#   navigate (default)  up / down: ui_up / ui_down, click: ui_enter, hold: ui_back
+#   volume              up / down: volume_up / volume_down, click: mute_toggle, hold: power_toggle;
+#                       for radios that navigate with separate buttons.
+# up, down, click and hold in vars override single actions.
+
+defaults:
+  role: navigate
+  up: "${'volume_up' if role == 'volume' else 'ui_up'}"
+  down: "${'volume_down' if role == 'volume' else 'ui_down'}"
+  click: "${'mute_toggle' if role == 'volume' else 'ui_enter'}"
+  hold: "${'power_toggle' if role == 'volume' else 'ui_back'}"
+
+sensor:
+  - platform: rotary_encoder
+    name: "Encoder"
+    id: encoder
+    internal: true
+    pin_a:
+      number: ${a_pin}
+      inverted: true
+      mode:
+        input: true
+        pullup: true
+    pin_b:
+      number: ${b_pin}
+      inverted: true
+      mode:
+        input: true
+        pullup: true
+    on_clockwise:
+      - script.execute: ${up}
+    on_anticlockwise:
+      - script.execute: ${down}
+
+binary_sensor:
+  - platform: gpio
+    pin:
+      number: ${button_pin}
+      mode: INPUT_PULLUP
+      inverted: true
+    name: "Encoder Click"
+    id: encoder_click
+    internal: true
+    on_click:
+      min_length: 50ms
+      max_length: 500ms
+      then:
+        - script.execute: ${click}
+    on_multi_click:
+      - timing:
+          - ON for at least 800ms
+        then:
+          - script.execute: ${hold}

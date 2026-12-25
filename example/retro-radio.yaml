@@ -1,0 +1,40 @@
+# Web radio on a LilyGO T-Display-S3 with the amber dot-matrix UI (ui/retro.yaml). A rotary encoder sets
+# the volume (click mutes); the two keys of the board navigate: short press station or entry up / down,
+# long press menu / confirm and back.
+esphome:
+  name: kuechenradio
+  friendly_name: Küchenradio
+
+# The T-Display-S3 has 16 MB flash and 8 MB octal PSRAM; the display uses GPIO4-9, so the MAX98357A
+# goes to free pins.
+esp32:
+  flash_size: 16MB
+
+psram:
+  mode: octal
+
+substitutions:
+  i2s_bclk_pin: GPIO11
+  i2s_lrclk_pin: GPIO12
+  i2s_dout_pin: GPIO13
+
+airplay:
+  name: Küchenradio
+
+packages:
+  # Logger, API, OTA, Wi-Fi and the diagnostic sensors the info page uses
+  # (ids wifi_signal_strength and ip_address).
+  common:
+    url: https://github.com/mvoss96/esphome-config
+    files: [generic-wifi.yaml, diagnostics.yaml]
+    refresh: 10s
+  webradio:
+    url: https://github.com/mvoss96/esphome-webradio
+    files:
+      - core.yaml
+      - ui/retro.yaml
+      - {path: inputs/encoder.yaml, vars: {a_pin: GPIO1, b_pin: GPIO2, button_pin: GPIO3, role: volume}}
+      # Keys of the board: BOOT (GPIO0) up / confirm, IO14 down / back.
+      - {path: inputs/button.yaml, vars: {pin: GPIO0, action: ui_next, hold: ui_enter}}
+      - {path: inputs/button.yaml, vars: {pin: GPIO14, action: ui_prev, hold: ui_back}}
+    refresh: 10s

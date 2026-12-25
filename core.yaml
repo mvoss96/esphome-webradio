@@ -1,0 +1,917 @@
+# ESPHome web radio core: ESP32-S3 with a MAX98357A, station list, Sendspin, AirPlay and the web page.
+# It has no display or input code. Use it together with a UI package, e.g. ui/lvgl.yaml,
+# next to the device's name and Wi-Fi/API settings, see example/web-radio.yaml.
+#
+# UI hooks. The core calls these scripts when something the UI may show changes; a UI package must
+# define every one of them. The core never touches UI state itself.
+#
+#   ui_boot                   On boot (priority -100), before the speaker warm-up, the EQ restore and
+#                             load_stations.
+#   ui_wifi_connected         Wi-Fi connected.
+#   ui_time_changed           Time synced, and at every full minute.
+#   ui_stations_loaded        load_stations has filled station_names, station_urls and
+#                             station_logo_urls (at boot, after the web page or Home Assistant
+#                             stored a list).
+#   ui_station_selected       play_station got a valid index. Parameter started (bool): true when the
+#                             station was started, false when it already played.
+#   ui_source_changed         check_source changed radio_active or airplay_active.
+#   ui_play_started           The media player started playing; is_now_playing is true.
+#   ui_paused                 The media player paused.
+#   ui_idle                   The media player went idle; is_now_playing is false.
+#   ui_volume_changed         The media player volume changed.
+#   ui_track_changed          Title, artist or sender of the playing source (AirPlay or Sendspin)
+#                             changed, or the track length of either source.
+#   ui_progress_changed       Track position of AirPlay or Sendspin changed.
+#   ui_cover_changed          A cover arrived, was cleared or failed to decode; airplay_has_cover and
+#                             sendspin_has_cover are up to date.
+#   ui_setting_changed        "Display abdunkeln nach" or an EQ band changed (also for restored
+#                             values at boot).
+#   ui_ota_begin              OTA upload starts. The player is stopped and the speaker muted; the main
+#                             loop stalls during the upload, so draw directly.
+#   ui_ota_progress           OTA upload progress. Parameter percent (float, 0-100).
+#   ui_ota_end                OTA upload finished; the device reboots.
+#   ui_ota_error              OTA upload failed; the old firmware keeps running.
+#   ui_wake                   A direct action below was triggered; the UI may wake the display.
+#
+# Actions. Input packages (inputs/) and other triggers call these scripts.
+#
+#   ui_up, ui_down            Navigate: next / previous entry, or volume on the playing screen. The
+#                             meaning depends on the screen, so the UI package defines them.
+#   ui_enter, ui_back         Navigate: confirm / one level back. Defined by the UI package.
+#   ui_next, ui_prev          Keys up / down of ui/retro.yaml: station on the playing screen, otherwise
+#                             like ui_up / ui_down. Only that UI package defines them.
+#   volume_up, volume_down    Volume by 5 %, whatever the screen shows.
+#   station_next,             Play the next / previous station of the list.
+#   station_prev
+#   mute_toggle               Mute or unmute.
+#   power_toggle              Stop what plays, or play the last station.
+#
+# The UI also keeps progress_live up to date (true while what plays has no end), which the web
+# page reports as "live".
+
+substitutions:
+  # Lowest frequency sent to the speaker. 90 Hz suits a Visaton FRS 8 M in a closed 1 l box;
+  # override it in the device file for another speaker or enclosure.
+  highpass_frequency: 90Hz
+  # I2S pins of the MAX98357A.
+  i2s_lrclk_pin: GPIO05
+  i2s_bclk_pin: GPIO04
+  i2s_dout_pin: GPIO06
+  # Side of the stored AirPlay and Sendspin covers in pixels; a UI package sets the size it shows them at.
+  cover_size: "74"
+
+esphome:
+  project:
+    name: mvoss.web-radio
+    version: "1.22.0"
+  on_boot:
+    priority: -100
+    then:
+      - script.execute: ui_boot
+      - lambda: |-
+          static const uint8_t silence[960] = {0};
+          id(i2s_speaker).play(silence, sizeof(silence));
+      - delay: 500ms
+      - lambda: id(i2s_speaker).stop();
+      # Restored EQ values do not run the number set_action, so apply them here.
+      - lambda: |-
+          id(speaker_eq).set_band_gain(1, -id(eq_bass).state);
+          id(speaker_eq).set_band_gain(2, id(eq_mid).state);
+          id(speaker_eq).set_band_gain(3, id(eq_treble).state);
+      - script.execute: load_stations
+
+esp32:
+  variant: ESP32S3
+  flash_size: 8MB
+  cpu_frequency: 240MHz
+  framework:
+    type: esp-idf
+
+external_components:
+  - source: github://mvoss96/esphome-webradio@main
+    components: [equalizer, radio_web]
+    refresh: 10s
+  # AirPlay receiver (hub, media source, text sensors, cover image).
+  - source: github://mvoss96/esphome-airplay@v0.10.1
+    components: [airplay]
+
+# Decoders for the radio streams. FLAC comes from the media pipeline format.
+audio:
+  codecs:
+    mp3:
+    opus:
+
+# Web page at http://<radio>/: control playback, and edit the station list under #sender.
+radio_web:
+  stations: !lambda |-
+    const auto &names = id(station_names);
+    const auto &urls = id(station_urls);
+    const auto &logos = id(station_logo_urls);
+    std::string out;
+    for (size_t i = 0; i < names.size(); i++)
+      out += names[i] + "\t" + urls[i] + "\t" + (i < logos.size() ? logos[i] : "") + "\n";
+    return out;
+  # The same state as the display: the shown source, playing or paused, and its title and artist.
+  status: !lambda |-
+    auto *player = id(media_player_sendspin);
+    auto json_text = [](const std::string &s) {
+      std::string out = "\"";
+      for (const char c : s) {
+        if (c == '"' || c == '\\') out += '\\';
+        if ((unsigned char) c >= 0x20) out += c;
+      }
+      return out + "\"";
+    };
+    const bool on = id(is_now_playing);
+    const char *source = !on ? "" : id(radio_active) ? "radio" : id(airplay_active) ? "airplay" : "sendspin";
+    std::string title, artist;
+    if (on && !id(radio_active)) {
+      title = id(airplay_active) ? id(airplay_title).state : id(sendspin_title).state;
+      artist = id(airplay_active) ? id(airplay_artist).state : id(sendspin_artist).state;
+    }
+    char buf[224];
+    snprintf(buf, sizeof(buf),
+             "{\"station\":%d,\"source\":\"%s\",\"paused\":%s,\"live\":%s,\"volume\":%d,\"muted\":%s,\"ha\":%s,"
+             "\"bass\":%.1f,\"mid\":%.1f,\"treble\":%.1f,\"dim\":%d,",
+             id(station_index), source,
+             player->state == media_player::MEDIA_PLAYER_STATE_PAUSED ? "true" : "false",
+             on && id(progress_live) ? "true" : "false",
+             (int) lroundf(player->volume * 100), player->is_muted() ? "true" : "false",
+             esphome::api::global_api_server->is_connected() ? "true" : "false",
+             id(eq_bass).state, id(eq_mid).state, id(eq_treble).state, (int) id(dim_after).state);
+    return std::string(buf) + "\"title\":" + json_text(title) + ",\"artist\":" + json_text(artist) + "}";
+  # The cover the display shows, for the page.
+  cover: !lambda |-
+    if (!id(is_now_playing) || id(radio_active)) return nullptr;
+    if (id(airplay_active))
+      return id(airplay_has_cover) ? static_cast<image::Image *>(id(airplay_cover)) : nullptr;
+    return id(sendspin_has_cover) ? static_cast<image::Image *>(id(sendspin_cover_art)) : nullptr;
+  on_save:
+    - script.execute:
+        id: store_stations
+        text: !lambda "return text;"
+  on_play:
+    - script.execute:
+        id: play_station
+        idx: !lambda "return index;"
+  on_volume:
+    - media_player.volume_set:
+        id: media_player_sendspin
+        volume: !lambda "return clamp(volume, 0, 100) / 100.0f;"
+  on_stop:
+    - media_player.stop: media_player_sendspin
+  on_pause:
+    - media_player.pause: media_player_sendspin
+  on_resume:
+    - media_player.play: media_player_sendspin
+  # Settings from the web page: bass, mid, treble (dB) and dim (seconds).
+  on_setting:
+    - lambda: |-
+        esphome::number::Number *num = nullptr;
+        if (key == "bass") num = id(eq_bass);
+        else if (key == "mid") num = id(eq_mid);
+        else if (key == "treble") num = id(eq_treble);
+        else if (key == "dim") num = id(dim_after);
+        if (num == nullptr) {
+          ESP_LOGW("radio_web", "Unknown setting '%s'", key.c_str());
+          return;
+        }
+        auto call = num->make_call();
+        call.set_value(value);
+        call.perform();
+
+########################################################################
+
+# The module has only 2 MB PSRAM. ignore_not_found must stay at its default (true):
+# with false, ESPHome treats PSRAM as guaranteed and enables network buffers sized
+# for 8 MB modules (512 RX buffers, 512 KB TCP windows), which fill the PSRAM while
+# streaming and make allocations fail all over the firmware.
+psram:
+  mode: quad
+  speed: 80MHz
+
+i2s_audio:
+  id: i2s_output
+  i2s_lrclk_pin: ${i2s_lrclk_pin}
+  i2s_bclk_pin: ${i2s_bclk_pin}
+
+globals:
+  # Volume steps not yet applied, see apply_volume.
+  - id: volume_steps
+    type: int
+    restore_value: false
+    initial_value: '0'
+
+  - id: wifi_connected
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+
+  - id: is_now_playing
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+
+  # Station list as "name<TAB>url<TAB>logo-url<NEWLINE>" lines, saved in flash.
+  # The logo URL is optional. 6 KB holds about 50 stations.
+  - id: station_blob
+    type: std::array<char, 6144>
+    restore_value: true
+
+  # Parsed copy of station_blob for quick access.
+  - id: station_names
+    type: std::vector<std::string>
+  - id: station_urls
+    type: std::vector<std::string>
+  - id: station_logo_urls
+    type: std::vector<std::string>
+
+  # Last played station, started by a click on the clock screen.
+  - id: station_index
+    type: int
+    restore_value: true
+    initial_value: '0'
+
+  # AirPlay plays (set by check_source); radio_active is false then.
+  - id: airplay_active
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+
+  # The AirPlay sender has sent a cover for the current track.
+  - id: airplay_has_cover
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+
+  # True while a station from the list plays, false for Sendspin.
+  - id: radio_active
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+
+  # What plays has no end (a station, a live stream, or no length known). Set by the UI.
+  - id: progress_live
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+
+  # A Sendspin cover is available.
+  - id: sendspin_has_cover
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+
+wifi:
+  # Without power saving the radio answers in a few ms instead of 200-2000 ms; MA and the Home tile need that.
+  power_save_mode: none
+  # No known network for 90 s: the radio opens its own access point (named like the device) with a setup page.
+  ap: {}
+  on_connect:
+    - globals.set:
+        id: wifi_connected
+        value: 'true'
+    - script.execute: ui_wifi_connected
+
+# Setup page on the access point for entering a new Wi-Fi network.
+captive_portal:
+
+# The radio works without Home Assistant: no reboot when no API client is connected.
+api:
+  reboot_timeout: 0s
+  actions:
+    # Replace the station list from Home Assistant with three lists of equal length.
+    # logos may contain empty strings; those stations get a looked-up logo.
+    - action: set_stations
+      variables:
+        names: string[]
+        urls: string[]
+        logos: string[]
+      then:
+        - script.execute:
+            id: store_stations
+            text: !lambda |-
+              auto clean = [](std::string s) {
+                for (char &c : s)
+                  if (c == '\t' || c == '\n' || c == '\r') c = ' ';
+                return s;
+              };
+              std::string out;
+              for (size_t i = 0; i < std::min(names.size(), urls.size()); i++)
+                out += clean(names[i]) + "\t" + clean(urls[i]) + "\t" + (i < logos.size() ? clean(logos[i]) : "") + "\n";
+              return out;
+
+    # Play station number 1..n from Home Assistant.
+    - action: play_station
+      variables:
+        nummer: int
+      then:
+        - script.execute:
+            id: play_station
+            idx: !lambda "return nummer - 1;"
+
+time:
+  - platform: sntp
+    id: ha_time
+    servers:
+      - 0.pool.ntp.org
+      - 1.pool.ntp.org
+      - 2.pool.ntp.org
+    timezone: "Europe/Berlin"
+    on_time_sync:
+      - script.execute: ui_time_changed
+    on_time:
+      - seconds: 0
+        then:
+          - script.execute: ui_time_changed
+
+interval:
+  - interval: 500ms
+    then:
+      - script.execute: check_source
+
+ota:
+  - platform: esphome
+    on_begin:
+      - media_player.stop: media_player_sendspin
+      # The main loop stalls during the upload, so the media player stop would only take effect
+      # afterwards. Mute the I2S speaker directly; the speaker applies its mute in its own task.
+      - lambda: id(i2s_speaker).set_mute_state(true);
+      - script.execute: ui_ota_begin
+      - delay: 300ms
+    on_progress:
+      - script.execute:
+          id: ui_ota_progress
+          percent: !lambda "return x;"
+    on_end:
+      - script.execute: ui_ota_end
+    on_error:
+      - lambda: id(i2s_speaker).set_mute_state(false);
+      - script.execute: ui_ota_error
+
+speaker:
+  # Hardware speaker output
+  - platform: i2s_audio
+    sample_rate: 48000
+    id: i2s_speaker
+    i2s_dout_pin: ${i2s_dout_pin}
+    bits_per_sample: 16bit
+    i2s_audio_id: i2s_output
+    dac_type: external
+    channel: mono
+    # Covers short stalls of the AirPlay task, e.g. during fast volume changes.
+    buffer_duration: 500ms
+
+  # EQ tuned for the Visaton FRS 8 M in the closed 1 L case (box resonance ~180 Hz).
+  - platform: equalizer
+    id: speaker_eq
+    output_speaker: i2s_speaker
+    bands:
+      # 0: Protect the cone from bass it cannot reproduce.
+      - type: high_pass
+        frequency: ${highpass_frequency}
+        q: 0.707
+      # 1: Bass balance. Lowers everything above 150 Hz instead of boosting
+      #    below, so the signal can never clip. Gain = -"EQ Bass".
+      - type: high_shelf
+        frequency: 150Hz
+        gain: -6dB
+        q: 0.707
+      # 2: Mid
+      - type: peaking
+        frequency: 1000Hz
+        gain: 0dB
+        q: 1.0
+      # 3: Treble
+      - type: high_shelf
+        frequency: 8000Hz
+        gain: 0dB
+        q: 0.707
+
+switch:
+  - platform: template
+    name: "EQ Enabled"
+    id: eq_enabled
+    entity_category: config
+    optimistic: true
+    restore_mode: ALWAYS_ON
+    turn_on_action:
+      - lambda: "id(speaker_eq).set_enabled(true);"
+    turn_off_action:
+      - lambda: "id(speaker_eq).set_enabled(false);"
+
+number:
+  # Seconds without input before the display dims, on every screen; 0 = never.
+  - platform: template
+    name: "Display abdunkeln nach"
+    id: dim_after
+    entity_category: config
+    unit_of_measurement: s
+    min_value: 0
+    max_value: 300
+    step: 1
+    initial_value: 15
+    optimistic: true
+    restore_value: true
+    on_value:
+      - script.execute: ui_setting_changed
+
+  - platform: template
+    name: "EQ Bass"
+    id: eq_bass
+    entity_category: config
+    min_value: 0
+    max_value: 9
+    step: 0.5
+    initial_value: 6
+    optimistic: true
+    restore_value: true
+    set_action:
+      - lambda: "id(speaker_eq).set_band_gain(1, -x);"
+    on_value:
+      - script.execute: ui_setting_changed
+
+  - platform: template
+    name: "EQ Mid"
+    id: eq_mid
+    entity_category: config
+    min_value: -12
+    max_value: 6
+    step: 0.5
+    initial_value: 0
+    optimistic: true
+    restore_value: true
+    set_action:
+      - lambda: "id(speaker_eq).set_band_gain(2, x);"
+    on_value:
+      - script.execute: ui_setting_changed
+
+  - platform: template
+    name: "EQ Treble"
+    id: eq_treble
+    entity_category: config
+    min_value: -12
+    max_value: 6
+    step: 0.5
+    initial_value: 0
+    optimistic: true
+    restore_value: true
+    set_action:
+      - lambda: "id(speaker_eq).set_band_gain(3, x);"
+    on_value:
+      - script.execute: ui_setting_changed
+
+sendspin:
+  id: sendspin_hub
+  task_stack_in_psram: true
+
+airplay:
+  name: Web Radio
+  task_stack_in_psram: true
+  airplay2: true
+
+media_source:
+  - platform: sendspin
+    id: sendspin_source
+    # Default is 1 MB, half of this module's 2 MB PSRAM. The server only sends
+    # as much ahead as the client reports, so a smaller buffer is safe.
+    buffer_size: 300000
+  - platform: audio_http
+    id: http_source
+  - platform: airplay
+    id: airplay_source
+    output_queue: 400ms
+
+media_player:
+  - platform: speaker_source
+    name: Media Player
+    id: media_player_sendspin
+    media_pipeline:
+      speaker: speaker_eq
+      format: FLAC
+      sources:
+        - sendspin_source
+        - http_source
+        - airplay_source
+    on_state:
+      - script.execute: check_source
+    on_play:
+      - globals.set:
+          id: is_now_playing
+          value: 'true'
+      - script.execute: ui_play_started
+    on_pause:
+      - script.execute: ui_paused
+    on_idle:
+      - globals.set:
+          id: is_now_playing
+          value: 'false'
+      - script.execute: ui_idle
+    on_volume:
+      # A volume above zero ends a mute from Home Assistant or Music Assistant; the
+      # player keeps the mute flag separately and restores it after a reboot.
+      - if:
+          condition:
+            lambda: "return id(media_player_sendspin).is_muted() && id(media_player_sendspin).volume > 0.001f;"
+          then:
+            - media_player.unmute: media_player_sendspin
+      - script.execute: ui_volume_changed
+
+sensor:
+  # Position and length of the Sendspin track in ms, for the progress row.
+  - platform: sendspin
+    type: track_progress
+    id: sendspin_progress
+    internal: true
+    on_value:
+      - script.execute: ui_progress_changed
+  - platform: sendspin
+    type: track_duration
+    id: sendspin_duration
+    internal: true
+    on_value:
+      - script.execute: ui_track_changed
+
+  # Position and length of the AirPlay track in ms.
+  - platform: airplay
+    type: track_progress
+    id: airplay_progress
+    internal: true
+    on_value:
+      - script.execute: ui_progress_changed
+  - platform: airplay
+    type: track_duration
+    id: airplay_duration
+    internal: true
+    on_value:
+      - script.execute: ui_track_changed
+
+  # Memory diagnostics in KB, to see whether internal RAM or PSRAM runs low.
+  - platform: template
+    name: "Heap frei"
+    unit_of_measurement: KB
+    entity_category: diagnostic
+    update_interval: 30s
+    lambda: "return heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024.0f;"
+  - platform: template
+    name: "Heap größter Block"
+    unit_of_measurement: KB
+    entity_category: diagnostic
+    update_interval: 30s
+    lambda: "return heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024.0f;"
+  - platform: template
+    name: "PSRAM frei"
+    unit_of_measurement: KB
+    entity_category: diagnostic
+    update_interval: 30s
+    lambda: "return heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024.0f;"
+
+text_sensor:
+  # Device name of the AirPlay sender, e.g. "Marcus' iPhone"; empty while nothing plays. Shown at the top
+  # left of the playing screen.
+  - platform: airplay
+    type: sender
+    id: airplay_sender
+    name: AirPlay Sender
+    on_value:
+      - if:
+          condition:
+            lambda: "return id(airplay_active);"
+          then:
+            - script.execute: ui_track_changed
+  - platform: airplay
+    type: title
+    id: airplay_title
+    internal: true
+    on_value:
+      - if:
+          condition:
+            lambda: "return id(airplay_active);"
+          then:
+            - script.execute: ui_track_changed
+  - platform: airplay
+    type: artist
+    id: airplay_artist
+    internal: true
+    on_value:
+      - if:
+          condition:
+            lambda: "return id(airplay_active);"
+          then:
+            - script.execute: ui_track_changed
+
+  # Name of the station playing from the list, for Home Assistant.
+  - platform: template
+    name: "Sender"
+    id: current_station
+    icon: mdi:radio
+
+  - platform: sendspin
+    type: title
+    id: sendspin_title
+    internal: true
+    on_value:
+      - if:
+          condition:
+            lambda: "return !id(radio_active) && !id(airplay_active);"
+          then:
+            - script.execute: ui_track_changed
+
+  - platform: sendspin
+    type: artist
+    id: sendspin_artist
+    internal: true
+    on_value:
+      - if:
+          condition:
+            lambda: "return !id(radio_active) && !id(airplay_active);"
+          then:
+            - script.execute: ui_track_changed
+
+image:
+  - platform: sendspin
+    id: sendspin_cover_slot
+    format: JPEG
+    type: RGB565
+    resize: ${cover_size}x${cover_size}
+    source: ALBUM
+    current_image:
+      id: sendspin_cover_art
+    on_image_display:
+      - lambda: "id(sendspin_has_cover) = true;"
+      - script.execute: ui_cover_changed
+    on_image_clear:
+      - lambda: "id(sendspin_has_cover) = false;"
+      - script.execute: ui_cover_changed
+    on_image_error:
+      - logger.log: "Cover art: no image available"
+      - lambda: "id(sendspin_has_cover) = false;"
+      - script.execute: ui_cover_changed
+
+  # Cover from the AirPlay sender, while AirPlay plays.
+  - platform: airplay
+    id: airplay_cover
+    type: RGB565
+    resize: ${cover_size}x${cover_size}
+    on_image_update:
+      - lambda: "id(airplay_has_cover) = true;"
+      - script.execute: ui_cover_changed
+    on_image_clear:
+      - lambda: "id(airplay_has_cover) = false;"
+      - script.execute: ui_cover_changed
+    on_image_error:
+      - logger.log: "AirPlay cover could not be decoded"
+
+script:
+  ######## Actions ########
+
+  - id: volume_up
+    then:
+      - script.execute: ui_wake
+      - script.execute:
+          id: volume_step
+          dir: 1
+
+  - id: volume_down
+    then:
+      - script.execute: ui_wake
+      - script.execute:
+          id: volume_step
+          dir: -1
+
+  - id: station_next
+    then:
+      - script.execute: ui_wake
+      - script.execute:
+          id: station_step
+          dir: 1
+
+  - id: station_prev
+    then:
+      - script.execute: ui_wake
+      - script.execute:
+          id: station_step
+          dir: -1
+
+  - id: mute_toggle
+    then:
+      - script.execute: ui_wake
+      - if:
+          condition:
+            lambda: "return id(media_player_sendspin).is_muted();"
+          then:
+            - media_player.unmute: media_player_sendspin
+          else:
+            - media_player.mute: media_player_sendspin
+
+  - id: power_toggle
+    then:
+      - script.execute: ui_wake
+      - if:
+          condition:
+            or:
+              - media_player.is_playing: media_player_sendspin
+              - media_player.is_paused: media_player_sendspin
+          then:
+            - media_player.stop: media_player_sendspin
+          else:
+            - script.execute:
+                id: play_station
+                idx: !lambda "return id(station_index);"
+
+  # Change the volume by dir * 5 %. Also used by the UI for the knob on the playing screen.
+  - id: volume_step
+    mode: queued
+    max_runs: 8
+    parameters:
+      dir: int
+    then:
+      - lambda: "id(volume_steps) += dir;"
+      - if:
+          condition:
+            not:
+              script.is_running: apply_volume
+          then:
+            - script.execute: apply_volume
+
+  # Apply collected steps at most every 120 ms. One volume change per knob detent
+  # (15-20 per second when turning fast) caused audible artifacts; the web slider,
+  # which sends at most every 200 ms, did not.
+  - id: apply_volume
+    mode: single
+    then:
+      - while:
+          condition:
+            lambda: "return id(volume_steps) != 0;"
+          then:
+            - media_player.volume_set:
+                id: media_player_sendspin
+                volume: !lambda |-
+                  const float v = clamp(id(media_player_sendspin).volume + 0.05f * id(volume_steps), 0.0f, 1.0f);
+                  id(volume_steps) = 0;
+                  return v;
+            - delay: 120ms
+
+  # Play the station dir places from the current one, wrapping around the list.
+  - id: station_step
+    parameters:
+      dir: int
+    then:
+      - if:
+          condition:
+            lambda: "return !id(station_names).empty();"
+          then:
+            - script.execute:
+                id: play_station
+                idx: !lambda |-
+                  const int n = (int) id(station_names).size();
+                  return ((id(station_index) + dir) % n + n) % n;
+
+  ######## Station list ########
+
+  # Check and store a station list given as "name<TAB>url<TAB>logo" lines, then load it.
+  # Used by the web page and by the Home Assistant action.
+  - id: store_stations
+    parameters:
+      text: string
+    then:
+      - lambda: |-
+          auto &blob = id(station_blob);
+          std::string out;
+          size_t count = 0, pos = 0;
+          while (pos < text.size()) {
+            size_t end = text.find('\n', pos);
+            if (end == std::string::npos) end = text.size();
+            std::string line = text.substr(pos, end - pos);
+            pos = end + 1;
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            const size_t t1 = line.find('\t');
+            if (t1 == std::string::npos) continue;
+            const size_t t2 = line.find('\t', t1 + 1);
+            const std::string name = line.substr(0, t1);
+            const std::string url = line.substr(t1 + 1, t2 == std::string::npos ? std::string::npos : t2 - t1 - 1);
+            std::string logo = t2 == std::string::npos ? "" : line.substr(t2 + 1);
+            if (logo.rfind("http", 0) != 0) logo.clear();
+            if (name.empty() || url.rfind("http", 0) != 0) {
+              ESP_LOGW("radio", "Skipping \"%s\": name empty or URL not http(s)", name.c_str());
+              continue;
+            }
+            const std::string entry = name + "\t" + url + "\t" + logo + "\n";
+            if (out.size() + entry.size() >= blob.size()) {
+              ESP_LOGW("radio", "Station list full, kept %u stations", (unsigned) count);
+              break;
+            }
+            out += entry;
+            count++;
+          }
+          std::fill(blob.begin(), blob.end(), 0);
+          std::copy(out.begin(), out.end(), blob.begin());
+          ESP_LOGI("radio", "Stored %u stations (%u bytes)", (unsigned) count, (unsigned) out.size());
+      - script.execute: load_stations
+
+  # Parse station_blob into the lists, then call ui_stations_loaded.
+  # With no stored list, a few tested MP3 stations are used.
+  - id: load_stations
+    then:
+      - lambda: |-
+          static const char *const DEFAULTS =
+            "Deutschlandfunk\thttps://st01.sslstream.dlf.de/dlf/01/128/mp3/stream.mp3\t\n"
+            "Deutschlandfunk Kultur\thttps://st02.sslstream.dlf.de/dlf/02/128/mp3/stream.mp3\t\n"
+            "Deutschlandfunk Nova\thttps://st03.sslstream.dlf.de/dlf/03/128/mp3/stream.mp3\t\n"
+            "1LIVE\thttps://wdr-1live-live.icecastssl.wdr.de/wdr/1live/live/mp3/128/stream.mp3\t\n"
+            "WDR 2\thttps://wdr-wdr2-rheinland.icecastssl.wdr.de/wdr/wdr2/rheinland/mp3/128/stream.mp3\t\n"
+            "SWR3\thttps://liveradio.swr.de/sw282p3/swr3/play.mp3\t\n"
+            "Bayern 3\thttps://dispatcher.rndfnk.com/br/br3/live/mp3/mid\t\n"
+            "Radio Paradise\thttps://stream.radioparadise.com/mp3-128\t\n";
+          const auto &blob = id(station_blob);
+          std::string src = blob[0] ? std::string(blob.data(), strnlen(blob.data(), blob.size()))
+                                    : std::string(DEFAULTS);
+          auto &names = id(station_names);
+          auto &urls = id(station_urls);
+          auto &logo_urls = id(station_logo_urls);
+          names.clear();
+          urls.clear();
+          logo_urls.clear();
+          size_t pos = 0;
+          while (pos < src.size()) {
+            size_t end = src.find('\n', pos);
+            if (end == std::string::npos) end = src.size();
+            std::string line = src.substr(pos, end - pos);
+            size_t t1 = line.find('\t');
+            if (t1 != std::string::npos) {
+              size_t t2 = line.find('\t', t1 + 1);
+              names.push_back(line.substr(0, t1));
+              urls.push_back(line.substr(t1 + 1, t2 == std::string::npos ? std::string::npos : t2 - t1 - 1));
+              logo_urls.push_back(t2 == std::string::npos ? "" : line.substr(t2 + 1));
+            }
+            pos = end + 1;
+          }
+          if (id(station_index) >= (int) names.size()) id(station_index) = 0;
+          ESP_LOGI("radio", "%u stations loaded (%s)", (unsigned) names.size(),
+                   blob[0] ? "stored list" : "defaults");
+      - script.execute: ui_stations_loaded
+
+  # Picking the station that is already playing only calls ui_station_selected with started = false.
+  - id: play_station
+    parameters:
+      idx: int
+    then:
+      - if:
+          condition:
+            lambda: "return id(radio_active) && id(is_now_playing) && idx == id(station_index);"
+          then:
+            - script.execute:
+                id: ui_station_selected
+                started: false
+          else:
+            - if:
+                condition:
+                  lambda: "return idx >= 0 && idx < (int) id(station_urls).size();"
+                then:
+                  - globals.set:
+                      id: station_index
+                      value: !lambda "return idx;"
+                  # Shown right away; check_source confirms it once the station plays.
+                  - globals.set:
+                      id: radio_active
+                      value: 'true'
+                  - globals.set:
+                      id: airplay_active
+                      value: 'false'
+                  - media_player.play_media:
+                      id: media_player_sendspin
+                      media_url: !lambda "return id(station_urls)[idx];"
+                  - lambda: "id(current_station).publish_state(id(station_names)[idx]);"
+                  - script.execute:
+                      id: ui_station_selected
+                      started: true
+                else:
+                  - logger.log:
+                      level: WARN
+                      format: "No station at index %d"
+                      args: [idx]
+
+  # The only writer of radio_active and airplay_active besides play_station: the source that plays or is
+  # paused. A source only reports that while it has the speaker, so at most one does; while several do
+  # (during a change) or none does, nothing changes. Calls ui_source_changed on a change.
+  - id: check_source
+    then:
+      - if:
+          condition:
+            lambda: |-
+              using S = media_source::MediaSourceState;
+              auto busy = [](media_source::MediaSource *s) {
+                return s->get_state() == S::PLAYING || s->get_state() == S::PAUSED;
+              };
+              const bool air = busy(id(airplay_source)), spin = busy(id(sendspin_source)),
+                         http = busy(id(http_source));
+              if ((int) air + (int) spin + (int) http != 1)
+                return false;
+              const bool radio = http, airplay = air;
+              if (radio == id(radio_active) && airplay == id(airplay_active))
+                return false;
+              id(radio_active) = radio;
+              id(airplay_active) = airplay;
+              return true;
+          then:
+            - script.execute: ui_source_changed

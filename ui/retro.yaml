@@ -1,0 +1,231 @@
+# Amber dot-matrix UI of the web radio for the LilyGO T-Display-S3 (ST7789 320x170 on the 8-bit bus,
+# AW9364 backlight on GPIO38). Use it after core.yaml together with input packages:
+# files: [core.yaml, ui/retro.yaml, {path: inputs/encoder.yaml, vars: {...}}, ...], see example/retro-radio.yaml.
+# Screens and navigation are in components/retro_ui/retro_ui.h; this file connects them to the core.
+#
+# Besides the ui_* hooks and ui_up, ui_down, ui_enter, ui_back it defines ui_next and ui_prev for
+# the keys up / down: they change the station on the playing screen and the clock and act like
+# turning the knob everywhere else.
+
+external_components:
+  - source: github://mvoss96/esphome-webradio@main
+    components: [retro_ui]
+    refresh: 10s
+
+retro_ui:
+
+# 8-bit parallel LCD bus: WR as clock, D0..D7.
+spi:
+  - id: lcd_bus
+    type: octal
+    clk_pin: GPIO8
+    data_pins: [39, 40, 41, 42, 45, 46, 47, 48]
+
+display:
+  - platform: mipi_spi
+    id: retro_display
+    model: T-DISPLAY-S3
+    rotation: 90
+    # Updated by the UI task (retro::start) instead of the main loop.
+    update_interval: never
+    auto_clear_enabled: false
+    lambda: retro::render(it);
+
+# Hands the radio's state to the UI task.
+interval:
+  - interval: 50ms
+    then:
+      - lambda: retro::sync();
+
+switch:
+  # Faint grid between the unlit dots.
+  - platform: template
+    name: "Raster"
+    id: retro_grid
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+
+number:
+  # Backlight levels 1..16 of the AW9364; standby is used after "Display abdunkeln nach".
+  - platform: template
+    name: "Helligkeit"
+    id: retro_bl_on
+    entity_category: config
+    min_value: 1
+    max_value: 16
+    step: 1
+    initial_value: 16
+    optimistic: true
+    restore_value: true
+  - platform: template
+    name: "Helligkeit Standby"
+    id: retro_bl_standby
+    entity_category: config
+    min_value: 1
+    max_value: 16
+    step: 1
+    initial_value: 3
+    optimistic: true
+    restore_value: true
+
+script:
+  ######## Hooks called by core.yaml ########
+
+  # Connect the UI to the core, then switch the backlight on.
+  - id: ui_boot
+    then:
+      - lambda: |-
+          retro::hooks.read = [](retro::State &s) {
+            auto *p = id(media_player_sendspin);
+            s.wifi = id(wifi_connected);
+            s.wifi_setup = wifi::global_wifi_component->is_ap_active();
+            s.ap_ssid = std::string(wifi::global_wifi_component->get_ap().get_ssid().c_str());
+            s.playing = id(is_now_playing);
+            s.paused = p->state == media_player::MEDIA_PLAYER_STATE_PAUSED;
+            s.source = id(radio_active) ? retro::RADIO : id(airplay_active) ? retro::AIRPLAY : s.playing ? retro::SENDSPIN : retro::NONE;
+            s.station = id(station_index);
+            s.stations = &id(station_names);
+            auto secs = [](float ms) { return std::isnan(ms) ? 0.0f : ms / 1000.0f; };
+            if (s.source == retro::AIRPLAY) {
+              s.title = id(airplay_title).state;
+              s.artist = id(airplay_artist).state;
+              s.sender = id(airplay_sender).state;
+              s.pos_s = secs(id(airplay_progress).state);
+              s.len_s = secs(id(airplay_duration).state);
+            } else if (s.source == retro::SENDSPIN) {
+              s.title = id(sendspin_title).state;
+              s.artist = id(sendspin_artist).state;
+              s.pos_s = secs(id(sendspin_progress).state);
+              s.len_s = secs(id(sendspin_duration).state);
+            }
+            id(progress_live) = s.source == retro::RADIO || s.len_s <= 0;
+            s.volume = p->volume;
+            s.muted = p->is_muted();
+            s.rssi = id(wifi_signal_strength).state;
+            s.ip = id(ip_address).state;
+            s.ha = esphome::api::global_api_server->is_connected();
+            s.version = ESPHOME_PROJECT_VERSION;
+            s.now = id(ha_time).now();
+            s.dim_after = id(dim_after).state;
+            s.bass = id(eq_bass).state;
+            s.mid = id(eq_mid).state;
+            s.treble = id(eq_treble).state;
+            s.bl_on = (int) id(retro_bl_on).state;
+            s.bl_standby = (int) id(retro_bl_standby).state;
+            s.grid = id(retro_grid).state;
+          };
+          retro::hooks.play = [](int i) { id(play_station)->execute(i); };
+          retro::hooks.volume_step = [](int dir) { id(volume_step)->execute(dir); };
+          retro::hooks.stop = []() {
+            id(media_player_sendspin)->make_call().set_command(media_player::MEDIA_PLAYER_COMMAND_STOP).perform();
+          };
+          retro::hooks.pause_toggle = []() {
+            auto *p = id(media_player_sendspin);
+            p->make_call()
+                .set_command(p->state == media_player::MEDIA_PLAYER_STATE_PAUSED ? media_player::MEDIA_PLAYER_COMMAND_PLAY
+                                                                                  : media_player::MEDIA_PLAYER_COMMAND_PAUSE)
+                .perform();
+          };
+          retro::hooks.set = [](retro::Setting k, float x) {
+            if (k == retro::GRID) {
+              x > 0.5f ? id(retro_grid).turn_on() : id(retro_grid).turn_off();
+              return;
+            }
+            esphome::number::Number *n = k == retro::DIM ? id(dim_after) : k == retro::BASS ? id(eq_bass) : k == retro::MID ? id(eq_mid)
+                                         : k == retro::TREBLE ? id(eq_treble) : k == retro::BL_ON ? id(retro_bl_on)
+                                                                                   : id(retro_bl_standby);
+            auto call = n->make_call();
+            call.set_value(x);
+            call.perform();
+          };
+          retro::backlight_init();
+          retro::start(id(retro_display));
+
+  # The screens read the state of the core every frame; these hooks only start overlays and text scrolling.
+  - id: ui_wifi_connected
+    then: []
+  - id: ui_time_changed
+    then: []
+  - id: ui_stations_loaded
+    then: []
+
+  - id: ui_station_selected
+    parameters:
+      started: bool
+    then:
+      - lambda: retro::station_selected(started);
+
+  - id: ui_source_changed
+    then:
+      - lambda: retro::source_changed();
+
+  - id: ui_play_started
+    then:
+      - lambda: retro::play_started();
+
+  - id: ui_paused
+    then: []
+  - id: ui_idle
+    then: []
+
+  - id: ui_volume_changed
+    then:
+      - lambda: retro::volume_changed();
+
+  - id: ui_track_changed
+    then:
+      - lambda: retro::track_changed();
+
+  - id: ui_progress_changed
+    then: []
+  - id: ui_cover_changed
+    then: []
+  - id: ui_setting_changed
+    then: []
+
+  # The UI task keeps drawing while the upload stalls the main loop.
+  - id: ui_ota_begin
+    then:
+      - lambda: retro::ota_begin();
+
+  - id: ui_ota_progress
+    parameters:
+      percent: float
+    then:
+      - lambda: retro::ota_pct = percent;
+
+  - id: ui_ota_end
+    then:
+      - lambda: retro::ota_result = 1;
+
+  - id: ui_ota_error
+    then:
+      - lambda: |-
+          retro::ota_result = -1;
+          retro::ota_error_t = millis();
+
+  - id: ui_wake
+    then:
+      - lambda: retro::wake();
+
+  ######## Navigation actions, called by the input packages (inputs/) ########
+
+  - id: ui_up
+    then:
+      - lambda: retro::turn(1);
+  - id: ui_down
+    then:
+      - lambda: retro::turn(-1);
+  - id: ui_next
+    then:
+      - lambda: retro::key(1);
+  - id: ui_prev
+    then:
+      - lambda: retro::key(-1);
+  - id: ui_enter
+    then:
+      - lambda: retro::click();
+  - id: ui_back
+    then:
+      - lambda: retro::hold();

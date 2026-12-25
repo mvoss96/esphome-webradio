@@ -1,0 +1,49 @@
+# One push button to GND that runs an action when pressed. Include it once per button with vars:
+#
+#   files:
+#     - path: inputs/button.yaml
+#       vars: {pin: GPIO0, action: station_next}
+#
+# action is one of the actions listed at the top of core.yaml: ui_up, ui_down, ui_enter, ui_back,
+# volume_up, volume_down, station_next, station_prev, power_toggle.
+#
+# hold (optional) is a second action for a long press (600 ms or more). Without it the button acts at
+# once when pressed; with it a short press acts when the button is released.
+
+defaults:
+  hold: ""
+
+binary_sensor:
+  - platform: gpio
+    id: button_${action}
+    internal: true
+    pin:
+      number: ${pin}
+      mode: INPUT_PULLUP
+      inverted: true
+    filters:
+      - delayed_on: 20ms
+    on_press:
+      - if:
+          condition:
+            lambda: "return ${'false' if hold else 'true'};"
+          then:
+            - script.execute: ${action}
+    on_click:
+      min_length: 20ms
+      max_length: 599ms
+      then:
+        - if:
+            condition:
+              lambda: "return ${'true' if hold else 'false'};"
+            then:
+              - script.execute: ${action}
+    on_multi_click:
+      - timing:
+          - ON for at least 600ms
+        then:
+          - if:
+              condition:
+                lambda: "return ${'true' if hold else 'false'};"
+              then:
+                - script.execute: ${hold or action}
