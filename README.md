@@ -37,6 +37,7 @@ A package in [`displays/`](displays) holds the display, its backlight and these 
 |------|---------|
 | [`displays/st7735-160x128.yaml`](displays/st7735-160x128.yaml) | ST7735 1.8" 160×128 |
 | [`displays/jd9853-296x240.yaml`](displays/jd9853-296x240.yaml) | JD9853 2.01" IPS 240×296 in landscape, wired like the ST7735; only for `ui/lvgl.yaml` |
+| [`displays/jc8048w550.yaml`](displays/jc8048w550.yaml) | 5" 800×480 touch display of the Guition JC8048W550; only for `ui/touch.yaml`, see [Touch UI](#touch-ui) |
 
 List one of them after the UI, which reads these substitutions:
 
@@ -61,11 +62,12 @@ The firmware is split into packages:
 | File | Content |
 |------|---------|
 | `core.yaml` | Audio pipeline and equalizer, station list, Sendspin, AirPlay, media player, web page, Home Assistant actions, time, Wi-Fi and OTA. No display or input code. |
-| `displays/` | A display with its backlight, for `ui/lvgl.yaml` and `ui/color.yaml`, see [Other displays](#other-displays). |
+| `displays/` | A display with its backlight, for `ui/lvgl.yaml`, `ui/color.yaml` and `ui/touch.yaml`, see [Other displays](#other-displays). |
 | `ui/lvgl.yaml` | "Karussell", the colour LVGL UI: fonts, pages, carousel, station logos. |
 | `ui/color.yaml` | "Senderfarben", the colour field UI: every station fills the screen with the colour of its logo (station logos, screens from the `color_ui` component). Example: `example/color-radio.yaml`. |
 | `ui/retro.yaml` | Amber dot-matrix UI for the LilyGO T-Display-S3 (display, backlight, screens from the `retro_ui` component); also uses `ui_next` / `ui_prev` for station keys. Example: `example/retro-radio.yaml`. |
 | `ui/round.yaml` | Round colour LVGL UI for a GC9A01 1.28" 240×240 display (display, backlight, station logos, screens from the `round_ui` component). Example: `example/round-radio.yaml`. |
+| `ui/touch.yaml` | "Touch", the UI for an 800×480 touch display (station logos, screens from the `touch_ui` component). Example: `example/touch-radio.yaml`. |
 | `inputs/encoder.yaml` | Rotary encoder with push button; by default turn `ui_up` / `ui_down`, click `ui_enter`, hold `ui_back`. |
 | `inputs/button.yaml` | One push button that runs one action, optionally a second one on a long press (`hold`, 600 ms); include it once per button. |
 
@@ -225,6 +227,24 @@ of the packages in `displays/` only the ST7735 fits it.
 
 It has no settings pages: equalizer and dim time are set on the web page or in Home Assistant.
 
+### Touch UI
+
+`ui/touch.yaml` runs on a Guition JC8048W550: ESP32-S3 (16 MB flash, 8 MB PSRAM), 5" 800×480 display with capacitive
+touch and a speaker amplifier on one board. `displays/jc8048w550.yaml` holds all its pins, so
+[`example/touch-radio.yaml`](example/touch-radio.yaml) needs no input packages.
+
+| Screen | Shows | Touch |
+|--------|-------|-------|
+| Clock | Time and date | Anywhere: controls |
+| Now playing | Station: its name on the colour of its logo. Track: cover, title and artist | Anywhere: controls |
+| Controls | Volume, "Sender", "Stopp" (station), "Pause" / "Weiter" (track) or "Start" (last station), "Einstellungen"; clock, station or track above them | Drag the volume; above the controls: close them |
+| Stations | Nine tiles in the colours of the stations | Play; drag to scroll with more than nine |
+| Settings | Bass, mid, treble and dim time | Drag a value; info; next UI |
+
+The first touch only opens the controls and brightens the display. They close after 6 s without a touch, the other
+screens after 20 s. A slider moves by the distance of the finger, wherever in its row the drag starts, so a tap never
+changes a value.
+
 ## Web page
 
 `http://<radio>/` shows what the display shows: the playing station or source (AirPlay, Sendspin) with
@@ -282,6 +302,8 @@ Actions:
 | `radio_ui` | C++ helpers for the LVGL pages: main menu carousel, playing background, page transition. |
 | `color_ui` | Screens and navigation of `ui/color.yaml`. |
 | `round_ui` | Screens and navigation of `ui/round.yaml`. |
+| `touch_ui` | Screens and touch handling of `ui/touch.yaml`. |
+| `ui_draw` | Drawing helpers shared by `color_ui` and `touch_ui`: colours, text and a canvas that redraws only what changed. |
 | `radio_web` | The web page and its API on ESPHome's web server. |
 
 ## Memory

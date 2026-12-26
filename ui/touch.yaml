@@ -1,0 +1,174 @@
+# Touch UI of the web radio for an 800x480 display. While something plays it shows only the station's name on
+# its colour, or cover and title; the first touch brings up the volume and the buttons.
+# Use it after core.yaml, together with a display package that has a touch screen, see example/touch-radio.yaml:
+# files: [core.yaml, ui/touch.yaml, displays/jc8048w550.yaml]
+# Screens and touch handling are in components/touch_ui/touch_ui.cpp; this file connects them to the core.
+
+substitutions:
+  # Side of the stored covers in pixels, ART in touch_ui.h.
+  cover_size: "480"
+  # The large fonts leave out rare letters; a name with one of them is shown in the largest font that has it.
+  touch_letters: " !\"&'()+,-./0123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzÄÖÜäöüßÉéè"
+
+external_components:
+  - source: github://mvoss96/esphome-webradio@main
+    components: [station_logos, ui_draw, touch_ui]
+    refresh: 10s
+
+# Only the colours of the logos are used.
+station_logos:
+  id: logos
+  size: 74
+
+touch_ui:
+
+font:
+  - {file: "gfonts://Barlow Semi Condensed@700", id: touch_b270, size: 270, bpp: 2, glyphs: "${touch_letters}"}
+  - {file: "gfonts://Barlow Semi Condensed@700", id: touch_b200, size: 200, bpp: 2, glyphs: "${touch_letters}"}
+  - {file: "gfonts://Barlow Semi Condensed@700", id: touch_b150, size: 150, bpp: 2, glyphs: "${touch_letters}"}
+  - {file: "gfonts://Barlow Semi Condensed@700", id: touch_b104, size: 104, bpp: 4, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Barlow Semi Condensed@700", id: touch_b56, size: 56, bpp: 4, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Barlow Semi Condensed@700", id: touch_b40, size: 40, bpp: 4, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Barlow Semi Condensed@700", id: touch_b30, size: 30, bpp: 4, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Barlow Semi Condensed@500", id: touch_m34, size: 34, bpp: 4, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Barlow Semi Condensed@700", id: touch_n300, size: 300, bpp: 2, glyphs: "0123456789:-"}
+  # The code points are named in touch_ui.cpp.
+  - {file: "gfonts://Material Icons", id: touch_i40, size: 40, bpp: 4, glyphs: "\uE034\uE037\uE047\uE050\uE241\uE40A\uE429\uE5C4\uE88E"}
+
+lvgl:
+  default_font: touch_m34
+  pages:
+    - id: touch_page
+
+interval:
+  - interval: 40ms
+    then:
+      - lambda: |-
+          if (lv_screen_active() != id(touch_page)->obj) return;
+          if (id(logos)->take_changed()) touch_ui::logos_changed();
+          touch_ui::sync();
+
+# How the core drives this UI; the events are described in core.yaml.
+ui_host:
+  uis:
+    - name: Touch
+      # Connect the UI to the core and show it.
+      on_show:
+        - lambda: |-
+            touch_ui::hooks.read = []() {
+              touch_ui::State s;
+              auto *p = id(media_player_sendspin);
+              s.wifi = id(wifi_connected);
+              s.wifi_setup = wifi::global_wifi_component->is_ap_active();
+              s.ap_ssid = std::string(wifi::global_wifi_component->get_ap().get_ssid().c_str());
+              s.playing = id(is_now_playing);
+              s.paused = p->state == media_player::MEDIA_PLAYER_STATE_PAUSED;
+              // The core keeps radio_active and airplay_active after the end.
+              s.source = !s.playing           ? touch_ui::NONE
+                         : id(radio_active)   ? touch_ui::RADIO
+                         : id(airplay_active) ? touch_ui::AIRPLAY
+                                              : touch_ui::SENDSPIN;
+              s.station = id(station_index);
+              s.stations = &id(station_names);
+              if (s.source == touch_ui::AIRPLAY) {
+                s.title = id(airplay_title).state;
+                s.artist = id(airplay_artist).state;
+              } else if (s.source == touch_ui::SENDSPIN) {
+                s.title = id(sendspin_title).state;
+                s.artist = id(sendspin_artist).state;
+              }
+              s.volume = p->volume;
+              s.muted = p->is_muted();
+              const auto now = id(ha_time).now();
+              s.time_valid = now.is_valid();
+              if (s.time_valid) {
+                s.hour = now.hour;
+                s.minute = now.minute;
+                s.day = now.day_of_month;
+                s.month = now.month;
+                s.weekday = now.day_of_week - 1;
+              }
+              return s;
+            };
+            touch_ui::hooks.millis = []() -> uint32_t { return millis(); };
+            touch_ui::hooks.play = [](int i) { id(play_station)->execute(i); };
+            touch_ui::hooks.stop = []() {
+              id(media_player_sendspin)->make_call().set_command(media_player::MEDIA_PLAYER_COMMAND_STOP).perform();
+            };
+            touch_ui::hooks.pause = [](bool on) {
+              id(media_player_sendspin)->make_call()
+                  .set_command(on ? media_player::MEDIA_PLAYER_COMMAND_PAUSE : media_player::MEDIA_PLAYER_COMMAND_PLAY)
+                  .perform();
+            };
+            touch_ui::hooks.volume = [](float v) {
+              auto *p = id(media_player_sendspin);
+              if (p->is_muted()) p->make_call().set_command(media_player::MEDIA_PLAYER_COMMAND_UNMUTE).perform();
+              p->make_call().set_volume(v).perform();
+            };
+            touch_ui::hooks.touched = []() { id(display_wake)->execute(); };
+            touch_ui::hooks.get = [](touch_ui::Setting k) -> float {
+              return (k == touch_ui::DIM    ? id(dim_after)
+                      : k == touch_ui::BASS ? id(eq_bass)
+                      : k == touch_ui::MID  ? id(eq_mid)
+                                            : id(eq_treble))->state;
+            };
+            touch_ui::hooks.set = [](touch_ui::Setting k, float x) {
+              auto call = (k == touch_ui::DIM    ? id(dim_after)
+                           : k == touch_ui::BASS ? id(eq_bass)
+                           : k == touch_ui::MID  ? id(eq_mid)
+                                                 : id(eq_treble))->make_call();
+              call.set_value(x);
+              call.perform();
+            };
+            touch_ui::hooks.info = []() -> std::vector<std::pair<std::string, std::string>> {
+              const float rssi = id(wifi_signal_strength).state;
+              return {{"WLAN", id(wifi_ssid).state},
+                      {"Signal", std::isnan(rssi) ? "-" : std::to_string((int) rssi) + " dBm"},
+                      {"IP", id(ip_address).state},
+                      {"Home Assistant", api::global_api_server->is_connected() ? "verbunden" : "getrennt"},
+                      {"Sender", std::to_string(id(station_names).size())},
+                      {"Version", ESPHOME_PROJECT_VERSION}};
+            };
+            touch_ui::hooks.logo = [](int station) { return id(logos)->get(0, station, 74, false); };
+            touch_ui::hooks.cover = []() -> const lv_image_dsc_t * {
+              if (id(airplay_active)) return id(airplay_has_cover) ? id(airplay_cover)->get_lv_image_dsc() : nullptr;
+              return id(sendspin_has_cover) ? id(sendspin_cover_art)->get_lv_image_dsc() : nullptr;
+            };
+            if (id(ui).count() > 1) touch_ui::hooks.next_ui = []() { id(ui).next(); };
+            touch_ui::start(id(touch_page)->obj, {id(touch_b270)->get_lv_font(), id(touch_b200)->get_lv_font(),
+                                                 id(touch_b150)->get_lv_font(), id(touch_b104)->get_lv_font(),
+                                                 id(touch_b56)->get_lv_font(), id(touch_b40)->get_lv_font(),
+                                                 id(touch_b30)->get_lv_font(), id(touch_m34)->get_lv_font(),
+                                                 id(touch_n300)->get_lv_font(), id(touch_i40)->get_lv_font()});
+            touch_ui::show();
+        - lvgl.page.show: touch_page
+        - script.execute: display_wake
+      on_stations_loaded:
+        - lambda: |-
+            id(logos)->load(id(station_names), id(station_urls), id(station_logo_urls));
+            touch_ui::logos_changed();
+      on_station_selected:
+        - lambda: touch_ui::station_selected();
+        - script.execute: display_wake
+      on_source_changed:
+        - lambda: touch_ui::cover_changed();
+      on_play_started:
+        - script.execute: display_wake
+      on_cover_changed:
+        - lambda: touch_ui::cover_changed();
+      # The main loop stalls during the upload, so the light would only take effect afterwards.
+      # Set the backlight output directly.
+      on_ota_begin:
+        - script.stop: display_wake
+        - lambda: |-
+            id(output_blk).set_level(1.0f);
+            touch_ui::ota_begin();
+      on_ota_progress:
+        - lambda: touch_ui::ota_progress(percent);
+      on_ota_end:
+        - lambda: touch_ui::ota_end();
+      on_ota_error:
+        - lambda: touch_ui::ota_error();
+        - script.execute: display_wake
+      on_wake:
+        - script.execute: display_wake
