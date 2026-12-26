@@ -11,7 +11,7 @@ substitutions:
   touch_letters: " !\"&'()+,-./0123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzÄÖÜäöüßÉéè"
 
 external_components:
-  - source: github://mvoss96/esphome-webradio@main
+  - source: github://mvoss96/esphome-webradio@touch-ui
     components: [station_logos, ui_draw, touch_ui]
     refresh: 10s
 
