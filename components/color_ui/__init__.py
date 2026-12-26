@@ -2,6 +2,7 @@
 
 import esphome.config_validation as cv
 
+AUTO_LOAD = ["ui_draw"]
 DEPENDENCIES = ["lvgl"]
 CONFIG_SCHEMA = cv.Schema({})
 
