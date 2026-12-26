@@ -17,7 +17,7 @@
 namespace esphome::station_logos {
 
 static constexpr int STORE = STATION_LOGOS_SIZE;  // stored logo size, the option size
-static constexpr int SLOT_COUNT = STATION_LOGOS_SLOTS;  // display buffers, the option slots
+static constexpr int SLOT_COUNT = 4;  // logos shown at the same time; a display buffer is allocated on first use
 static constexpr float DIM_BRIGHTNESS = 0.6f;   // neighbour tiles are shown dimmed
 
 /// Two letters for the fallback tile ("Radio Bob" -> "RB", "SWR3" -> "SW").

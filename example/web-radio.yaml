@@ -20,5 +20,6 @@ packages:
     files:
       - core.yaml
       - ui/lvgl.yaml
+      - displays/st7735-160x128.yaml
       - {path: inputs/encoder.yaml, vars: {a_pin: GPIO38, b_pin: GPIO47, button_pin: GPIO21}}
     refresh: 10s

@@ -19,25 +19,26 @@ an ST7735 160×128 display and a rotary encoder with push button.
 | Rotary encoder | A GPIO38, B GPIO47, button GPIO21 |
 
 The display is used in landscape (LVGL rotation 270°). The ST7735 controller has 132×162 pixels of
-memory; `offset_*` and `pad_*` in `ui/lvgl.yaml` and `ui/color.yaml` describe that window. With wrong pads a strip of
+memory; `offset_*` and `pad_*` in `displays/st7735-160x128.yaml` describe that window. With wrong pads a strip of
 noise shows at one edge.
 
 ### Other displays
 
-The layout of `ui/lvgl.yaml` is drawn for 160×128 and scaled to the display size in the substitutions
+The layout of `ui/lvgl.yaml` is drawn for 160×128 and scaled to the display size in the display package's substitutions
 `screen_width` and `screen_height`: positions and widths by `sx` (width / 160), heights by `sy`
 (height / 128), fonts, radii and square parts such as the carousel tiles by the smaller of the two.
 `corner_inset` moves the top and bottom rows away from the sides on panels with rounded corners.
 Displays with about the same aspect ratio as 160×128 (1.25) look like the original; a square or
 portrait display would need its own layout.
 
-A package in [`displays/`](displays) sets these substitutions and replaces the display:
+A package in [`displays/`](displays) holds the display, its backlight and these substitutions:
 
 | File | Display |
 |------|---------|
-| [`displays/jd9853-296x240.yaml`](displays/jd9853-296x240.yaml) | JD9853 2.01" IPS 240×296 in landscape, wired like the ST7735 |
+| [`displays/st7735-160x128.yaml`](displays/st7735-160x128.yaml) | ST7735 1.8" 160×128 |
+| [`displays/jd9853-296x240.yaml`](displays/jd9853-296x240.yaml) | JD9853 2.01" IPS 240×296 in landscape, wired like the ST7735; only for `ui/lvgl.yaml` |
 
-Add it after `ui/lvgl.yaml`:
+List one of them after the UI, which reads these substitutions:
 
 ```yaml
 packages:
@@ -60,24 +61,53 @@ The firmware is split into packages:
 | File | Content |
 |------|---------|
 | `core.yaml` | Audio pipeline and equalizer, station list, Sendspin, AirPlay, media player, web page, Home Assistant actions, time, Wi-Fi and OTA. No display or input code. |
-| `ui/lvgl.yaml` | The colour LVGL UI: display, fonts, pages, carousel, station logos, backlight, the `logos` flash partition. |
-| `ui/color.yaml` | Colour field UI for the same display as `ui/lvgl.yaml`: every station fills the screen with the colour of its logo (display, backlight, station logos, the `logos` flash partition, screens from the `color_ui` component). Example: `example/color-radio.yaml`. |
-| `ui/retro.yaml` | Amber dot-matrix UI for the LilyGO T-Display-S3 (display, backlight, screens from the `retro_ui` component); also defines `ui_next` / `ui_prev` for station keys. Example: `example/retro-radio.yaml`. |
-| `ui/round.yaml` | Round colour LVGL UI for a GC9A01 1.28" 240×240 display (display, backlight, station logos, the `logos` flash partition, screens from the `round_ui` component). Example: `example/round-radio.yaml`. |
+| `displays/` | A display with its backlight, for `ui/lvgl.yaml` and `ui/color.yaml`, see [Other displays](#other-displays). |
+| `ui/lvgl.yaml` | "Karussell", the colour LVGL UI: fonts, pages, carousel, station logos. |
+| `ui/color.yaml` | "Senderfarben", the colour field UI: every station fills the screen with the colour of its logo (station logos, screens from the `color_ui` component). Example: `example/color-radio.yaml`. |
+| `ui/retro.yaml` | Amber dot-matrix UI for the LilyGO T-Display-S3 (display, backlight, screens from the `retro_ui` component); also uses `ui_next` / `ui_prev` for station keys. Example: `example/retro-radio.yaml`. |
+| `ui/round.yaml` | Round colour LVGL UI for a GC9A01 1.28" 240×240 display (display, backlight, station logos, screens from the `round_ui` component). Example: `example/round-radio.yaml`. |
 | `inputs/encoder.yaml` | Rotary encoder with push button; by default turn `ui_up` / `ui_down`, click `ui_enter`, hold `ui_back`. |
 | `inputs/button.yaml` | One push button that runs one action, optionally a second one on a long press (`hold`, 600 ms); include it once per button. |
 
-The core calls a hook script `ui_<event>` whenever something a UI may show changes, for example
-`ui_play_started`, `ui_track_changed`, `ui_volume_changed` or `ui_ota_progress`. A UI package defines all of
-these scripts and decides there what to redraw. The full list, with parameters and when each one runs,
-is at the top of `core.yaml`.
+### Several UIs
+
+List two UI packages to switch between them while the radio runs:
+
+```yaml
+      - ui/lvgl.yaml
+      - ui/color.yaml
+      - displays/st7735-160x128.yaml
+```
+
+The Home Assistant select "Oberfläche" and the last entry of each UI's settings change the UI. The choice survives a
+restart; the first UI in the list is shown until one is picked. `ui/lvgl.yaml` and `ui/color.yaml` can be combined on the
+160×128 display; `ui/round.yaml` and `ui/retro.yaml` bring their own display.
+
+A UI only displays the state of the core. Its package adds an entry to `ui_host`:
+
+```yaml
+ui_host:
+  uis:
+    - name: Mein Display
+      on_show:            # comes on screen: display the current state
+        - lambda: ...
+      on_hide:            # another UI comes on screen: stop timers
+        - lambda: ...
+      on_volume_changed:
+        - lambda: ...
+```
+
+The host passes events and input only to the UI on screen. An entry lists only the events it needs; without any UI
+package the radio runs without a display. All events are described at the top of `core.yaml`.
+
+### Inputs
 
 Inputs only call actions, so any button, the encoder or a Home Assistant automation can drive the radio:
 
 | Action | Effect |
 |--------|--------|
-| `ui_up`, `ui_down` | Next / previous entry; volume on the playing screen (defined by the UI package) |
-| `ui_enter`, `ui_back` | Confirm / one level back (defined by the UI package) |
+| `ui_up`, `ui_down` | Next / previous entry; volume on the playing screen |
+| `ui_enter`, `ui_back` | Confirm / one level back |
 | `ui_next`, `ui_prev` | Keys up / down of `ui/retro.yaml`: station on the playing screen, otherwise like `ui_up` / `ui_down` |
 | `volume_up`, `volume_down` | Volume ±5 % |
 | `station_next`, `station_prev` | Next / previous station |
@@ -94,6 +124,7 @@ packages:
     files:
       - core.yaml
       - ui/lvgl.yaml
+      - displays/st7735-160x128.yaml
       - path: inputs/encoder.yaml
         vars: {a_pin: GPIO38, b_pin: GPIO47, button_pin: GPIO21, role: volume}
       - {path: inputs/button.yaml, vars: {pin: GPIO1, action: ui_up}}
@@ -126,6 +157,7 @@ packages:
     files:
       - core.yaml
       - ui/lvgl.yaml
+      - displays/st7735-160x128.yaml
       - {path: inputs/encoder.yaml, vars: {a_pin: GPIO38, b_pin: GPIO47, button_pin: GPIO21}}
 ```
 
@@ -167,7 +199,7 @@ settings menu (and the Home Assistant entity "Display abdunkeln nach"); 0 turns 
 
 ### Colour field UI
 
-`ui/color.yaml` uses the same hardware as `ui/lvgl.yaml`; exchange the file name in the package list to switch.
+`ui/color.yaml` uses the same hardware as `ui/lvgl.yaml`, see [Several UIs](#several-uis) for having both.
 
 | Screen | Shows | Turn | Click | Hold |
 |--------|-------|------|-------|------|
@@ -179,7 +211,7 @@ settings menu (and the Home Assistant entity "Display abdunkeln nach"); 0 turns 
 
 The colour of a station is the strongest colour of its logo; a logo with only greys gives dark grey. While there is no
 logo, the name selects one of eight colours. Menus close after 20 s without input. The layout is fixed to 160×128;
-the packages in `displays/` do not apply to it.
+of the packages in `displays/` only the ST7735 fits it.
 
 ### Round UI
 
@@ -245,7 +277,8 @@ Actions:
 | Component | Purpose |
 |-----------|---------|
 | `equalizer` | Speaker platform with biquad filters between the media player and the I²S speaker. |
-| `station_logos` | Looks up station logos (radio-browser.info), resizes them via wsrv.nl, stores them in the `logos` flash partition and scales only the logos on screen into display buffers (`slots`, default 4). |
+| `station_logos` | Looks up station logos (radio-browser.info), resizes them via wsrv.nl, stores them in the `logos` flash partition and scales only the logos on screen into display buffers. |
+| `ui_host` | Shows one of the UIs, passes the core's events and the input on to it and adds the select "Oberfläche". |
 | `radio_ui` | C++ helpers for the LVGL pages: main menu carousel, playing background, page transition. |
 | `color_ui` | Screens and navigation of `ui/color.yaml`. |
 | `round_ui` | Screens and navigation of `ui/round.yaml`. |

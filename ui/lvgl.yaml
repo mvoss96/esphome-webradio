@@ -1,19 +1,12 @@
-# Colour LVGL UI of the web radio: ST7735 160x128 (or another display, see displays/), PWM backlight.
-# Use it after core.yaml together with an input package:
-# files: [core.yaml, ui/lvgl.yaml, {path: inputs/encoder.yaml, vars: {...}}].
-# Defines the ui_* hook scripts that core.yaml calls and the navigation actions ui_up, ui_down,
-# ui_enter and ui_back that the input packages call.
+# Colour LVGL UI of the web radio with a station carousel, for the displays in displays/.
+# Use it after core.yaml, together with a display and an input package, see example/web-radio.yaml:
+# files: [core.yaml, ui/lvgl.yaml, displays/st7735-160x128.yaml, {path: inputs/encoder.yaml, vars: {...}}]
 
 substitutions:
   # Tabler icon font, pinned so the icon code points cannot change.
   tabler_font: https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.50.0/dist/fonts/tabler-icons.ttf
-  # Display size in pixels as the UI sees it, after rotation. The layout is drawn for 160x128;
-  # positions and widths are scaled by sx, heights by sy, fonts, radii and square parts by sf.
-  # Another display: see displays/ for a package that sets these and the display itself.
-  screen_width: 160
-  screen_height: 128
-  # Extra distance from the sides for the top and bottom rows, for panels with rounded corners.
-  corner_inset: 0
+  # The layout is drawn for 160x128; positions and widths are scaled by sx, heights by sy, fonts, radii and
+  # square parts by sf. The display package sets screen_width, screen_height and corner_inset.
   sx: ${screen_width / 160}
   sy: ${screen_height / 128}
   sf: ${[screen_width / 160, screen_height / 128] | min}
@@ -27,14 +20,6 @@ substitutions:
   # Covers are stored at the logo size.
   cover_size: ${logo_size}
 
-esp32:
-  # Storage for station logos. ESPHome shrinks the two app partitions to make room.
-  partitions:
-    - name: logos
-      type: data
-      subtype: spiffs
-      size: 0x180000
-
 external_components:
   - source: github://mvoss96/esphome-webradio@main
     components: [station_logos, radio_ui]
@@ -43,7 +28,7 @@ external_components:
 # Station logos from radio-browser.info, resized by wsrv.nl, kept in PSRAM.
 station_logos:
   id: logos
-  size: ${logo_size}
+  size: ${cover_size}
 
 # Carousel rendering (C++ helpers); screen and tile sizes from the substitutions.
 radio_ui:
@@ -52,12 +37,8 @@ radio_ui:
   tile_center: ${tile_center}
   tile_side: ${tile_side}
 
-spi:
-  clk_pin: GPIO16
-  mosi_pin: GPIO15
-
 globals:
-  # Shown page: 0 clock, 1 playing, 2 carousel, 3 info, 5 boot, 6 OTA.
+  # Shown page: 0 clock, 1 playing, 2 carousel, 3 info, 4 equalizer, 5 boot, 6 OTA, 7 none (another UI is shown).
   - id: ui_page
     type: int
     restore_value: false
@@ -87,6 +68,12 @@ globals:
     restore_value: false
     initial_value: 'false'
 
+  # Height of a row of the settings list at 128 px screen height, see place_settings.
+  - id: set_row
+    type: int
+    restore_value: false
+    initial_value: '24'
+
   # The playing screen shows the bottom row (playing bars, and progress for tracks).
   - id: progress_shown
     type: bool
@@ -115,19 +102,13 @@ globals:
     restore_value: false
     initial_value: 'false'
 
-  # True while the clock is dimmed; the first knob input then only wakes it.
-  - id: display_dimmed
-    type: bool
-    restore_value: false
-    initial_value: 'false'
-
 interval:
   # The logo task cannot touch LVGL; redraw here when new logos arrived.
   - interval: 500ms
     then:
       - if:
           condition:
-            lambda: "return id(logos)->take_changed();"
+            lambda: "return id(ui_page) != 7 && id(logos)->take_changed();"
           then:
             - script.execute: refresh_logos
   # Playing bars of the playing screen: they move while something plays and rest at 3 px otherwise.
@@ -149,240 +130,282 @@ interval:
             lv_obj_set_height(bars[i], h);
           }
 
-output:
-  - platform: ledc
-    inverted: True
-    pin: GPIO07
-    id: output_blk
-
-light:
-  # Controlled by the firmware only (dim after "Display abdunkeln nach"), not shown in Home Assistant.
-  - platform: monochromatic
-    name: "LCD Backlight"
-    id: tft_backlight
-    internal: true
-    output: output_blk
-    restore_mode: RESTORE_DEFAULT_ON
-    default_transition_length: 0s
-
-text_sensor:
-  - platform: wifi_info
-    ssid:
-      id: wifi_ssid
-      internal: true
+# How the core drives this UI; the events are described in core.yaml.
+ui_host:
+  uis:
+    - name: Karussell
+      # The clock or the playing screen. Until Wi-Fi connects the startup page: a short segment runs back and
+      # forth on the track.
+      on_show:
+        - script.execute: place_settings
+        - script.execute: refresh_volume
+        - if:
+            condition:
+              lambda: "return id(wifi_connected);"
+            then:
+              - lambda: |-
+                  const bool paused = !id(radio_active) &&
+                                      id(media_player_sendspin).state == media_player::MEDIA_PLAYER_STATE_PAUSED;
+                  for (lv_obj_t *bar : {id(ind0), id(ind1), id(ind2)}) lv_obj_set_flag(bar, LV_OBJ_FLAG_HIDDEN, paused);
+                  lv_obj_set_flag(id(pause_overlay), LV_OBJ_FLAG_HIDDEN, !paused);
+                  id(backdrop_dirty) = true;
+              - script.execute: update_time_labels
+              - script.execute: go_home
+            else:
+              - globals.set:
+                  id: ui_page
+                  value: '5'
+              - lvgl.page.show: boot_page
+              - lambda: |-
+                  lv_anim_t a;
+                  lv_anim_init(&a);
+                  lv_anim_set_var(&a, id(boot_seg));
+                  lv_anim_set_values(&a, ${(50*sx)|round|int}, ${(50*sx)|round|int + (60*sx)|round|int - (16*sx)|round|int});
+                  lv_anim_set_duration(&a, 700);
+                  lv_anim_set_playback_duration(&a, 700);
+                  lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+                  lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+                  lv_anim_set_exec_cb(&a, [](void *o, int32_t v) { lv_obj_set_x((lv_obj_t *) o, v); });
+                  lv_anim_start(&a);
+      on_hide:
+        - script.stop: menu_timeout
+        - script.stop: idle_timeout
+        - lambda: |-
+            lv_anim_delete(id(boot_seg), nullptr);
+            id(ui_page) = 7;
+      on_wifi_connected:
+        - if:
+            condition:
+              lambda: "return id(ui_page) == 5;"
+            then:
+              - lambda: |-
+                  lv_anim_delete(id(boot_seg), nullptr);
+                  lv_obj_add_flag(id(boot_seg), LV_OBJ_FLAG_HIDDEN);
+                  lv_label_set_text(id(lbl_boot_status), "Verbunden");
+              - delay: 700ms
+              - if:
+                  condition:
+                    lambda: "return id(ui_page) == 5;"
+                  then:
+                    - script.execute: show_idle
+      on_time_changed:
+        - script.execute: update_time_labels
+      # Start loading the logos of the new list and redraw.
+      on_stations_loaded:
+        - lambda: "id(logos)->load(id(station_names), id(station_urls), id(station_logo_urls));"
+        - script.execute: refresh_logos
+      # A station picked again only returns to the playing screen.
+      on_station_selected:
+        - if:
+            condition:
+              lambda: "return started;"
+            then:
+              - globals.set:
+                  id: backdrop_dirty
+                  value: 'true'
+              - script.execute: show_playing
+              - script.execute: show_volume
+            else:
+              - script.execute: show_playing
+      # Redraw the playing screen or the main menu.
+      on_source_changed:
+        - lambda: "id(backdrop_dirty) = true;"
+        - if:
+            condition:
+              lambda: "return id(ui_page) <= 1;"
+            then:
+              - script.execute: show_playing
+              - script.execute: show_volume
+        - if:
+            condition:
+              lambda: "return id(ui_page) == 2 && id(menu) == 0;"
+            then:
+              - script.execute: render_menu
+      on_play_started:
+        - script.stop: idle_timeout
+        - lvgl.widget.hide: pause_overlay
+        - lvgl.widget.show: [ind0, ind1, ind2]
+        # The cover is shown and hidden only by the Sendspin image events; it can arrive
+        # before playback starts, so hiding it here lost it.
+        - if:
+            condition:
+              lambda: "return id(ui_page) <= 1;"
+            then:
+              - script.execute: show_playing
+        # In the main menu, stay there but show the playing tile right away.
+        - if:
+            condition:
+              lambda: "return id(ui_page) == 2 && id(menu) == 0;"
+            then:
+              - script.execute: render_menu
+      on_paused:
+        - if:
+            condition:
+              lambda: "return !id(radio_active);"
+            then:
+              - lvgl.widget.hide: [ind0, ind1, ind2]
+              - lvgl.widget.show: pause_overlay
+      on_idle:
+        - lvgl.widget.hide: pause_overlay
+        - lvgl.widget.show: [ind0, ind1, ind2]
+        - if:
+            condition:
+              lambda: "return id(ui_page) == 1;"
+            then:
+              - script.execute: idle_timeout
+        # The first main menu tile follows what plays.
+        - if:
+            condition:
+              lambda: "return id(ui_page) == 2 && id(menu) == 0;"
+            then:
+              - script.execute: render_menu
+      on_volume_changed:
+        - script.execute: show_volume
+      on_track_changed:
+        - if:
+            condition:
+              lambda: "return id(ui_page) == 1;"
+            then:
+              - script.execute: update_playing_layout
+      on_progress_changed:
+        - if:
+            condition:
+              lambda: "return id(ui_page) == 1 && id(progress_shown);"
+            then:
+              - script.execute: update_progress
+      on_cover_changed:
+        - lambda: "id(backdrop_dirty) = true;"
+        - script.execute: update_playing_layout
+        - if:
+            condition:
+              lambda: "return id(ui_page) == 2 && id(menu) == 0;"
+            then:
+              - script.execute: render_menu
+      # Only while a menu is open; at boot LVGL is not ready yet.
+      on_setting_changed:
+        - if:
+            condition:
+              lambda: "return id(ui_page) == 2;"
+            then:
+              - script.execute: render_menu
+        - if:
+            condition:
+              lambda: "return id(ui_page) == 4;"
+            then:
+              - script.execute: render_eq
+      on_ota_begin:
+        - script.stop: vol_idle
+        - script.stop: menu_timeout
+        - script.stop: display_wake
+        - globals.set:
+            id: ui_page
+            value: '6'
+        - light.turn_on:
+            id: tft_backlight
+            brightness: 100%
+        # The main loop stalls during the upload, so the light would only take effect afterwards.
+        # Set the backlight output directly.
+        - lambda: id(output_blk).set_level(1.0f);
+        - lvgl.page.show: ota_page
+        - lambda: lv_task_handler();
+      on_ota_progress:
+        - lambda: |-
+            lv_bar_set_value(id(bar_ota), (int) percent, LV_ANIM_OFF);
+            char buf[12];
+            snprintf(buf, sizeof(buf), "%.0f %%", percent);
+            lv_label_set_text(id(lbl_ota_pct), buf);
+            lv_task_handler();
+      on_ota_end:
+        - lambda: |-
+            lv_label_set_text(id(lbl_ota_title), "Update fertig");
+            lv_bar_set_value(id(bar_ota), 100, LV_ANIM_OFF);
+            lv_obj_add_flag(id(lbl_ota_pct), LV_OBJ_FLAG_HIDDEN);
+            lv_task_handler();
+      # The bar stays where it stopped and turns grey; the old firmware keeps running.
+      on_ota_error:
+        - lambda: |-
+            lv_label_set_text(id(lbl_ota_title), "Update fehlgeschlagen");
+            lv_obj_set_style_bg_color(id(bar_ota), lv_color_hex(0x787880), LV_PART_INDICATOR);
+            lv_obj_set_style_text_color(id(lbl_ota_pct), lv_color_hex(0x787880), 0);
+      on_up:
+        - script.execute:
+            id: ui_turn
+            dir: 1
+      on_down:
+        - script.execute:
+            id: ui_turn
+            dir: -1
+      # Wake the display; called by the core before a direct action (volume, station, power).
+      on_wake:
+        - script.execute: display_wake
+      on_enter:
+        - if:
+            condition:
+              lambda: "return id(display_dimmed);"
+            then:
+              - script.execute: display_wake
+            else:
+              - script.execute: display_wake
+              - if:
+                  condition:
+                    lambda: "return id(ui_page) <= 1;"
+                  then:
+                    - script.execute: open_main
+                  else:
+                    # Exclusive branches: menu_click may switch to page 3 or 4.
+                    - if:
+                        condition:
+                          lambda: "return id(ui_page) == 2;"
+                        then:
+                          - script.execute: menu_click
+                          - script.execute: menu_timeout
+                        else:
+                          - if:
+                              condition:
+                                lambda: "return id(ui_page) == 3;"
+                              then:
+                                - script.execute: menu_back
+                              else:
+                                - if:
+                                    condition:
+                                      lambda: "return id(ui_page) == 4;"
+                                    then:
+                                      - script.execute: eq_click
+      # Back: on the clock and playing screen stop playback and open the main menu;
+      # elsewhere one level back.
+      on_back:
+        - if:
+            condition:
+              lambda: "return id(display_dimmed);"
+            then:
+              - script.execute: display_wake
+            else:
+              - script.execute: display_wake
+              - if:
+                  condition:
+                    lambda: "return id(ui_page) <= 1;"
+                  then:
+                    - if:
+                        condition:
+                          or:
+                            - media_player.is_playing: media_player_sendspin
+                            - media_player.is_paused: media_player_sendspin
+                        then:
+                          - media_player.stop: media_player_sendspin
+                          - script.execute: open_main
+                  else:
+                    - if:
+                        condition:
+                          lambda: "return id(ui_page) == 2 || id(ui_page) == 3;"
+                        then:
+                          - script.execute: menu_back
+                    - if:
+                        condition:
+                          lambda: "return id(ui_page) == 4;"
+                        then:
+                          - script.execute: eq_back
 
 script:
-  ######## Hooks called by core.yaml ########
-
-  # Startup page: a short segment runs back and forth on the track until Wi-Fi connects.
-  - id: ui_boot
-    then:
-      - lambda: |-
-          lv_anim_t a;
-          lv_anim_init(&a);
-          lv_anim_set_var(&a, id(boot_seg));
-          lv_anim_set_values(&a, ${(50*sx)|round|int}, ${(50*sx)|round|int + (60*sx)|round|int - (16*sx)|round|int});
-          lv_anim_set_duration(&a, 700);
-          lv_anim_set_playback_duration(&a, 700);
-          lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
-          lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
-          lv_anim_set_exec_cb(&a, [](void *o, int32_t v) { lv_obj_set_x((lv_obj_t *) o, v); });
-          lv_anim_start(&a);
-      - script.execute: refresh_volume
-
-  - id: ui_wifi_connected
-    mode: parallel
-    then:
-      - if:
-          condition:
-            lambda: "return id(ui_page) == 5;"
-          then:
-            - lambda: |-
-                lv_anim_delete(id(boot_seg), nullptr);
-                lv_obj_add_flag(id(boot_seg), LV_OBJ_FLAG_HIDDEN);
-                lv_label_set_text(id(lbl_boot_status), "Verbunden");
-            - delay: 700ms
-            - if:
-                condition:
-                  lambda: "return id(ui_page) == 5;"
-                then:
-                  - script.execute: show_idle
-
-  - id: ui_time_changed
-    then:
-      - script.execute: update_time_labels
-
-  # Start loading the logos of the new list and redraw.
-  - id: ui_stations_loaded
-    then:
-      - lambda: "id(logos)->load(id(station_names), id(station_urls), id(station_logo_urls));"
-      - script.execute: refresh_logos
-
-  # A station picked again only returns to the playing screen.
-  - id: ui_station_selected
-    parameters:
-      started: bool
-    then:
-      - if:
-          condition:
-            lambda: "return started;"
-          then:
-            - globals.set:
-                id: backdrop_dirty
-                value: 'true'
-            - script.execute: show_playing
-            - script.execute: show_volume
-          else:
-            - script.execute: show_playing
-
-  # Redraw the playing screen or the main menu.
-  - id: ui_source_changed
-    then:
-      - lambda: "id(backdrop_dirty) = true;"
-      - if:
-          condition:
-            lambda: "return id(ui_page) <= 1;"
-          then:
-            - script.execute: show_playing
-            - script.execute: show_volume
-      - if:
-          condition:
-            lambda: "return id(ui_page) == 2 && id(menu) == 0;"
-          then:
-            - script.execute: render_menu
-
-  - id: ui_play_started
-    then:
-      - script.stop: idle_timeout
-      - lvgl.widget.hide: pause_overlay
-      - lvgl.widget.show: [ind0, ind1, ind2]
-      # The cover is shown and hidden only by the Sendspin image events; it can arrive
-      # before playback starts, so hiding it here lost it.
-      - if:
-          condition:
-            lambda: "return id(ui_page) <= 1;"
-          then:
-            - script.execute: show_playing
-      # In the main menu, stay there but show the playing tile right away.
-      - if:
-          condition:
-            lambda: "return id(ui_page) == 2 && id(menu) == 0;"
-          then:
-            - script.execute: render_menu
-
-  - id: ui_paused
-    then:
-      - if:
-          condition:
-            lambda: "return !id(radio_active);"
-          then:
-            - lvgl.widget.hide: [ind0, ind1, ind2]
-            - lvgl.widget.show: pause_overlay
-
-  - id: ui_idle
-    then:
-      - lvgl.widget.hide: pause_overlay
-      - lvgl.widget.show: [ind0, ind1, ind2]
-      - if:
-          condition:
-            lambda: "return id(ui_page) == 1;"
-          then:
-            - script.execute: idle_timeout
-      # The first main menu tile follows what plays.
-      - if:
-          condition:
-            lambda: "return id(ui_page) == 2 && id(menu) == 0;"
-          then:
-            - script.execute: render_menu
-
-  - id: ui_volume_changed
-    then:
-      - script.execute: show_volume
-
-  - id: ui_track_changed
-    then:
-      - if:
-          condition:
-            lambda: "return id(ui_page) == 1;"
-          then:
-            - script.execute: update_playing_layout
-
-  - id: ui_progress_changed
-    then:
-      - if:
-          condition:
-            lambda: "return id(ui_page) == 1 && id(progress_shown);"
-          then:
-            - script.execute: update_progress
-
-  - id: ui_cover_changed
-    then:
-      - lambda: "id(backdrop_dirty) = true;"
-      - script.execute: update_playing_layout
-      - if:
-          condition:
-            lambda: "return id(ui_page) == 2 && id(menu) == 0;"
-          then:
-            - script.execute: render_menu
-
-  # Only while a menu is open; at boot LVGL is not ready yet.
-  - id: ui_setting_changed
-    then:
-      - if:
-          condition:
-            lambda: "return id(ui_page) == 2;"
-          then:
-            - script.execute: render_menu
-      - if:
-          condition:
-            lambda: "return id(ui_page) == 4;"
-          then:
-            - script.execute: render_eq
-
-  - id: ui_ota_begin
-    then:
-      - script.stop: vol_idle
-      - script.stop: menu_timeout
-      - script.stop: display_wake
-      - globals.set:
-          id: ui_page
-          value: '6'
-      - light.turn_on:
-          id: tft_backlight
-          brightness: 100%
-      # The main loop stalls during the upload, so the light would only take effect afterwards.
-      # Set the backlight output directly.
-      - lambda: id(output_blk).set_level(1.0f);
-      - lvgl.page.show: ota_page
-      - lambda: lv_task_handler();
-
-  - id: ui_ota_progress
-    parameters:
-      percent: float
-    then:
-      - lambda: |-
-          lv_bar_set_value(id(bar_ota), (int) percent, LV_ANIM_OFF);
-          char buf[12];
-          snprintf(buf, sizeof(buf), "%.0f %%", percent);
-          lv_label_set_text(id(lbl_ota_pct), buf);
-          lv_task_handler();
-
-  - id: ui_ota_end
-    then:
-      - lambda: |-
-          lv_label_set_text(id(lbl_ota_title), "Update fertig");
-          lv_bar_set_value(id(bar_ota), 100, LV_ANIM_OFF);
-          lv_obj_add_flag(id(lbl_ota_pct), LV_OBJ_FLAG_HIDDEN);
-          lv_task_handler();
-
-  # The bar stays where it stopped and turns grey; the old firmware keeps running.
-  - id: ui_ota_error
-    then:
-      - lambda: |-
-          lv_label_set_text(id(lbl_ota_title), "Update fehlgeschlagen");
-          lv_obj_set_style_bg_color(id(bar_ota), lv_color_hex(0x787880), LV_PART_INDICATOR);
-          lv_obj_set_style_text_color(id(lbl_ota_pct), lv_color_hex(0x787880), 0);
-
   ######## Stations ########
 
   # Redraw what shows station logos.
@@ -718,13 +741,32 @@ script:
                 id(menu_sel) = std::max(0, std::min(sel, (int) items.size() - 1));
                 render(c, items, id(menu_sel), id(logos), names);
 
+  # With another UI the settings list has a fifth row, "Oberfläche"; the rows move closer together to fit it.
+  - id: place_settings
+    then:
+      - lambda: |-
+          static bool placed = false;
+          if (placed || id(ui).count() < 2) return;
+          placed = true;
+          id(set_row) = 20;
+          for (lv_obj_t *box : {id(set_body), id(set_ink)}) {
+            for (uint32_t i = 0; i < lv_obj_get_child_count(box); i++) {
+              lv_obj_t *label = lv_obj_get_child(box, i);
+              if (!lv_obj_check_type(label, &lv_label_class)) continue;
+              const int row = lroundf((lv_obj_get_style_y(label, LV_PART_MAIN) / ${sy}f - 28) / 24);
+              lv_obj_set_y(label, lroundf((26 + 20 * row) * ${sy}f));
+              lv_obj_remove_flag(label, LV_OBJ_FLAG_HIDDEN);
+            }
+          }
+          lv_obj_set_height(id(set_pill), lroundf(20 * ${sy}f));
+
   # Settings as a list: the pill marks the selected row and turns amber while the dim time is
   # edited. It jumps to the selected row; set_ink moves against it, see the settings_page widgets.
   - id: render_settings
     then:
       - lambda: |-
           using namespace esphome::radio_ui;
-          const int32_t y = ${(24*sy)|round|int} + id(menu_sel) * ${(24*sy)|round|int};
+          const int32_t y = lroundf((24 + id(menu_sel) * id(set_row)) * ${sy}f);
           lv_obj_set_y(id(set_pill), y);
           lv_obj_set_y(id(set_ink), -y);
           lv_obj_set_style_bg_color(id(set_pill), lv_color_hex(id(menu_edit) ? ACCENT : TEXT), 0);
@@ -738,7 +780,7 @@ script:
       dir: int
     then:
       - lambda: |-
-          const int n = id(menu) == 0 ? id(menu_first) + (int) id(station_names).size() : 4;
+          const int n = id(menu) == 0 ? id(menu_first) + (int) id(station_names).size() : id(ui).count() > 1 ? 5 : 4;
           id(menu_sel) = std::max(0, std::min(n - 1, id(menu_sel) + dir));
 
   # Info page: all values on one page.
@@ -785,7 +827,7 @@ script:
                       s: !lambda "return id(ui_page) == 3 ? 3 : 0;"
 
   # Click on a tile. Main menu: settings, back to the playing source, or play a station.
-  # Settings: back, equalizer page, edit the dim time, info page.
+  # Settings: back, equalizer page, edit the dim time, info page, next UI.
   - id: menu_click
     then:
       - if:
@@ -836,7 +878,13 @@ script:
                               - lambda: "id(menu_edit) = !id(menu_edit);"
                               - script.execute: render_menu
                             else:
-                              - script.execute: open_info
+                              - if:
+                                  condition:
+                                    lambda: "return id(menu_sel) == 3;"
+                                  then:
+                                    - script.execute: open_info
+                                  else:
+                                    - lambda: id(ui).next();
 
   # Equalizer page (ui_page 4): bass, mid and treble as vertical sliders.
   # Turn selects a band, click switches to editing (accent colour), turn changes it.
@@ -944,23 +992,6 @@ script:
 
   # While the display is dimmed, the first action only wakes it.
 
-  - id: ui_up
-    then:
-      - script.execute:
-          id: ui_turn
-          dir: 1
-
-  - id: ui_down
-    then:
-      - script.execute:
-          id: ui_turn
-          dir: -1
-
-  # Wake the display; called by the core before a direct action (volume, station, power).
-  - id: ui_wake
-    then:
-      - script.execute: display_wake
-
   - id: ui_turn
     mode: queued
     max_runs: 8
@@ -1010,100 +1041,7 @@ script:
                             id: volume_step
                             dir: !lambda "return dir;"
 
-  - id: ui_enter
-    then:
-      - if:
-          condition:
-            lambda: "return id(display_dimmed);"
-          then:
-            - script.execute: display_wake
-          else:
-            - script.execute: display_wake
-            - if:
-                condition:
-                  lambda: "return id(ui_page) <= 1;"
-                then:
-                  - script.execute: open_main
-                else:
-                  # Exclusive branches: menu_click may switch to page 3 or 4.
-                  - if:
-                      condition:
-                        lambda: "return id(ui_page) == 2;"
-                      then:
-                        - script.execute: menu_click
-                        - script.execute: menu_timeout
-                      else:
-                        - if:
-                            condition:
-                              lambda: "return id(ui_page) == 3;"
-                            then:
-                              - script.execute: menu_back
-                            else:
-                              - if:
-                                  condition:
-                                    lambda: "return id(ui_page) == 4;"
-                                  then:
-                                    - script.execute: eq_click
-
-  # Back: on the clock and playing screen stop playback and open the main menu;
-  # elsewhere one level back.
-  - id: ui_back
-    then:
-      - if:
-          condition:
-            lambda: "return id(display_dimmed);"
-          then:
-            - script.execute: display_wake
-          else:
-            - script.execute: display_wake
-            - if:
-                condition:
-                  lambda: "return id(ui_page) <= 1;"
-                then:
-                  - if:
-                      condition:
-                        or:
-                          - media_player.is_playing: media_player_sendspin
-                          - media_player.is_paused: media_player_sendspin
-                      then:
-                        - media_player.stop: media_player_sendspin
-                        - script.execute: open_main
-                else:
-                  - if:
-                      condition:
-                        lambda: "return id(ui_page) == 2 || id(ui_page) == 3;"
-                      then:
-                        - script.execute: menu_back
-                  - if:
-                      condition:
-                        lambda: "return id(ui_page) == 4;"
-                      then:
-                        - script.execute: eq_back
-
   ######## Display ########
-
-  # Full brightness on any input; dims to 30 % after "Display abdunkeln nach" seconds.
-  - id: display_wake
-    mode: restart
-    then:
-      - globals.set:
-          id: display_dimmed
-          value: 'false'
-      - light.turn_on:
-          id: tft_backlight
-          brightness: 100%
-      - if:
-          condition:
-            lambda: "return id(dim_after).state > 0;"
-          then:
-            - delay: !lambda "return (uint32_t) id(dim_after).state * 1000;"
-            - globals.set:
-                id: display_dimmed
-                value: 'true'
-            - light.turn_on:
-                id: tft_backlight
-                brightness: 30%
-                transition_length: 1s
 
   # Volume row on the playing screen and on the clock.
   - id: refresh_volume
@@ -1212,25 +1150,6 @@ script:
           then:
             - script.execute: show_idle
 
-# ST7735 160x128. Another display: a package from displays/ removes this one by its id.
-display:
-  - platform: mipi_spi
-    id: tft_display
-    model: ST7735
-    data_rate: 40Mhz
-    dimensions:
-      height: 160
-      width: 128
-      offset_height: 1
-      offset_width: 2
-      # Controller memory is 132x162. With 270 degree rotation the driver uses
-      # pad_height as the horizontal offset, so both pads must match the panel.
-      pad_height: 1
-      pad_width: 2
-    cs_pin: GPIO17
-    dc_pin: GPIO18
-    reset_pin: GPIO08
-
 # Montserrat with Latin glyphs (umlauts). Medium weight, because thin strokes
 # vanish on the TN panel at an angle.
 font:
@@ -1246,8 +1165,8 @@ font:
   - {file: "gfonts://Montserrat@500", id: f24t, size: "${(24*sf)|round|int}", bpp: 4, glyphsets: [GF_Latin_Core]}
   - {file: "gfonts://Montserrat", id: f44r, size: "${(44*sf)|round|int}", bpp: 4, glyphs: "0123456789:-"}
 
-  # Tabler line icons of the settings list: back, equalizer, dim, info, chevron.
-  - {file: {type: web, url: '${tabler_font}'}, id: ti16, size: "${(16*sf)|round|int}", bpp: 4, glyphs: ["", "", "", "", ""]}
+  # Tabler line icons of the settings list: back, equalizer, dim, info, chevron, palette.
+  - {file: {type: web, url: '${tabler_font}'}, id: ti16, size: "${(16*sf)|round|int}", bpp: 4, glyphs: ["", "", "", "", "", "\uEB01"]}
   # Main menu icons: settings, cast; the radio on the startup page (ti40 only).
   - {file: {type: web, url: '${tabler_font}'}, id: ti24, size: "${(24*sf)|round|int}", bpp: 4, glyphs: ["", ""]}
   - {file: {type: web, url: '${tabler_font}'}, id: ti40, size: "${(40*sf)|round|int}", bpp: 4, glyphs: ["", "", ""]}
@@ -1259,7 +1178,6 @@ font:
 # 0xC4C4CC, dim 0x787880, track 0x46464E, accent 0xFFB020 (only while editing).
 
 lvgl:
-  rotation: 270
   default_font: f12m
   style_definitions:
     - id: page_style
@@ -1519,6 +1437,8 @@ lvgl:
               - label: {text: "", x: "${(12*sx)|round|int}", y: "${(100*sy)|round|int}", text_font: ti16, text_color: 0xFFFFFF}
               - label: {text: "Info", x: "${(34*sx)|round|int}", y: "${(100*sy)|round|int}", text_font: f13m, text_color: 0xFFFFFF}
               - label: {text: "", x: "${(136*sx)|round|int}", y: "${(100*sy)|round|int}", text_font: ti16, text_color: 0x787880}
+              - label: {text: "\uEB01", hidden: true, x: "${(12*sx)|round|int}", y: "${(124*sy)|round|int}", text_font: ti16, text_color: 0xFFFFFF}
+              - label: {text: "Oberfläche", hidden: true, x: "${(34*sx)|round|int}", y: "${(124*sy)|round|int}", text_font: f13m, text_color: 0xFFFFFF}
               # The pill lies above the rows and holds a dark copy of them in set_ink, shifted against
               # the pill so the copy lines up with the rows. The rows themselves are never recoloured.
               - obj:
@@ -1554,6 +1474,8 @@ lvgl:
                           - label: {text: "", x: "${(12*sx)|round|int}", y: "${(100*sy)|round|int}", text_font: ti16, text_color: 0x060608}
                           - label: {text: "Info", x: "${(34*sx)|round|int}", y: "${(100*sy)|round|int}", text_font: f13m, text_color: 0x060608}
                           - label: {text: "", x: "${(136*sx)|round|int}", y: "${(100*sy)|round|int}", text_font: ti16, text_color: 0x46464E}
+                          - label: {text: "\uEB01", hidden: true, x: "${(12*sx)|round|int}", y: "${(124*sy)|round|int}", text_font: ti16, text_color: 0x060608}
+                          - label: {text: "Oberfläche", hidden: true, x: "${(34*sx)|round|int}", y: "${(124*sy)|round|int}", text_font: f13m, text_color: 0x060608}
 
     # 3: Info, all values on one page. Click or hold returns to the menu.
     - id: info_page

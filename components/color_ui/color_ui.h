@@ -1,5 +1,5 @@
-// Colour field UI of the web radio for a 160 x 128 display. ui/color.yaml fills `hooks`, calls start() once,
-// sync() every 40 ms and the input functions; screens and navigation live in color_ui.cpp.
+// Colour field UI of the web radio for a 160 x 128 display. ui/color.yaml fills `hooks`, calls start()
+// and show(), sync() every 40 ms and the input functions; screens and navigation live in color_ui.cpp.
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -47,6 +47,7 @@ struct Hooks {
   std::function<std::vector<std::pair<std::string, std::string>>()> info;  // name and value of each line
   std::function<const lv_image_dsc_t *(int station)> logo;                 // RGB565, nullptr while missing
   std::function<const lv_image_dsc_t *()> cover;                           // RGB565, nullptr for none
+  std::function<void()> next_ui;  // show another UI; empty without one, then the settings have no entry for it
 };
 extern Hooks hooks;
 
@@ -57,8 +58,11 @@ struct Fonts {
   const lv_font_t *number74;  // digits and : + - .
 };
 
-/// Create the drawing area on parent (a 160 x 128 page) and show the startup screen.
+/// Create the drawing area on parent (a 160 x 128 page). Later calls do nothing.
 void start(lv_obj_t *parent, const Fonts &fonts);
+
+/// Open the clock or the playing screen, or the startup screen before Wi-Fi connects.
+void show();
 
 /// Read the state and redraw what changed.
 void sync();

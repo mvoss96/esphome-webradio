@@ -1,4 +1,4 @@
-// Round colour UI of the web radio for a 240 x 240 display. ui/round.yaml fills `hooks`, calls start() once,
+// Round colour UI of the web radio for a 240 x 240 display. ui/round.yaml fills `hooks`, calls start(), show(),
 // sync() every 50 ms and the input functions; screens and navigation live in round_ui.cpp.
 #pragma once
 #include <cstdint>
@@ -50,8 +50,11 @@ struct Fonts {
   const lv_font_t *bold20, *bold16, *bold13, *text14, *number44;
 };
 
-/// Create the widgets on parent (a 240 x 240 page) and show the startup screen.
+/// Create the widgets on parent (a 240 x 240 page). Later calls do nothing.
 void start(lv_obj_t *parent, const Fonts &fonts);
+
+/// Open the clock or the playing screen, or the startup screen before Wi-Fi connects.
+void show();
 
 /// Read the state and update what changed.
 void sync();

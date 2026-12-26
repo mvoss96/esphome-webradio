@@ -2,44 +2,47 @@
 # It has no display or input code. Use it together with a UI package, e.g. ui/lvgl.yaml,
 # next to the device's name and Wi-Fi/API settings, see example/web-radio.yaml.
 #
-# UI hooks. The core calls these scripts when something the UI may show changes; a UI package must
-# define every one of them. The core never touches UI state itself.
+# UIs. Each UI package adds an entry to ui_host with a name and automations (on_<event>). The host shows one of
+# them, passes the events below on to it only, and remembers the choice. With more than one UI, the select
+# "Oberfläche" and an entry in the settings of each UI switch between them. The core never touches UI state.
 #
-#   ui_boot                   On boot (priority -100), before the speaker warm-up, the EQ restore and
-#                             load_stations.
-#   ui_wifi_connected         Wi-Fi connected.
-#   ui_time_changed           Time synced, and at every full minute.
-#   ui_stations_loaded        load_stations has filled station_names, station_urls and
+#   show                      The UI comes on screen: at boot, before the speaker warm-up, the EQ restore and
+#                             load_stations, and whenever it is picked. It has to display the current state,
+#                             because it gets no events while it is hidden.
+#   hide                      Another UI comes on screen; stop everything that would draw or change the page.
+#   wifi_connected            Wi-Fi connected.
+#   time_changed              Time synced, and at every full minute.
+#   stations_loaded           load_stations has filled station_names, station_urls and
 #                             station_logo_urls (at boot, after the web page or Home Assistant
 #                             stored a list).
-#   ui_station_selected       play_station got a valid index. Parameter started (bool): true when the
+#   station_selected          play_station got a valid index. Parameter started (bool): true when the
 #                             station was started, false when it already played.
-#   ui_source_changed         check_source changed radio_active or airplay_active.
-#   ui_play_started           The media player started playing; is_now_playing is true.
-#   ui_paused                 The media player paused.
-#   ui_idle                   The media player went idle; is_now_playing is false.
-#   ui_volume_changed         The media player volume changed.
-#   ui_track_changed          Title, artist or sender of the playing source (AirPlay or Sendspin)
+#   source_changed            check_source changed radio_active or airplay_active.
+#   play_started              The media player started playing; is_now_playing is true.
+#   paused                    The media player paused.
+#   idle                      The media player went idle; is_now_playing is false.
+#   volume_changed            The media player volume changed.
+#   track_changed             Title, artist or sender of the playing source (AirPlay or Sendspin)
 #                             changed, or the track length of either source.
-#   ui_progress_changed       Track position of AirPlay or Sendspin changed.
-#   ui_cover_changed          A cover arrived, was cleared or failed to decode; airplay_has_cover and
+#   progress_changed          Track position of AirPlay or Sendspin changed.
+#   cover_changed             A cover arrived, was cleared or failed to decode; airplay_has_cover and
 #                             sendspin_has_cover are up to date.
-#   ui_setting_changed        "Display abdunkeln nach" or an EQ band changed (also for restored
-#                             values at boot).
-#   ui_ota_begin              OTA upload starts. The player is stopped and the speaker muted; the main
+#   setting_changed           "Display abdunkeln nach" or an EQ band changed.
+#   ota_begin                 OTA upload starts. The player is stopped and the speaker muted; the main
 #                             loop stalls during the upload, so draw directly.
-#   ui_ota_progress           OTA upload progress. Parameter percent (float, 0-100).
-#   ui_ota_end                OTA upload finished; the device reboots.
-#   ui_ota_error              OTA upload failed; the old firmware keeps running.
-#   ui_wake                   A direct action below was triggered; the UI may wake the display.
+#   ota_progress              OTA upload progress. Parameter percent (float, 0-100).
+#   ota_end                   OTA upload finished; the device reboots.
+#   ota_error                 OTA upload failed; the old firmware keeps running.
+#   wake                      A direct action below was triggered; the UI may wake the display.
+#   up, down, enter, back,    The actions ui_up ... ui_prev below.
+#   next, prev
 #
 # Actions. Input packages (inputs/) and other triggers call these scripts.
 #
-#   ui_up, ui_down            Navigate: next / previous entry, or volume on the playing screen. The
-#                             meaning depends on the screen, so the UI package defines them.
-#   ui_enter, ui_back         Navigate: confirm / one level back. Defined by the UI package.
-#   ui_next, ui_prev          Keys up / down of ui/retro.yaml: station on the playing screen, otherwise
-#                             like ui_up / ui_down. Only that UI package defines them.
+#   ui_up, ui_down            Navigate: next / previous entry, or volume on the playing screen.
+#   ui_enter, ui_back         Navigate: confirm / one level back.
+#   ui_next, ui_prev          Keys up / down: station on the playing screen, otherwise like ui_up / ui_down.
+#                             Only ui/retro.yaml uses them.
 #   volume_up, volume_down    Volume by 5 %, whatever the screen shows.
 #   station_next,             Play the next / previous station of the list.
 #   station_prev
@@ -60,7 +63,7 @@ substitutions:
 esphome:
   project:
     name: mvoss.web-radio
-    version: "1.24.0"
+    version: "1.25.0"
   on_boot:
     # Before the Sendspin component's setup (priority 200), which reserves the cover memory.
     - priority: 600
@@ -82,7 +85,7 @@ esphome:
             });
     - priority: -100
       then:
-        - script.execute: ui_boot
+        - lambda: id(ui).start();
         - lambda: |-
             static const uint8_t silence[960] = {0};
             id(i2s_speaker).play(silence, sizeof(silence));
@@ -104,7 +107,7 @@ esp32:
 
 external_components:
   - source: github://mvoss96/esphome-webradio@main
-    components: [equalizer, radio_web]
+    components: [equalizer, radio_web, ui_host]
     refresh: 10s
   # AirPlay receiver (hub, media source, text sensors, cover image).
   - source: github://mvoss96/esphome-airplay@v0.10.1
@@ -277,6 +280,13 @@ globals:
     restore_value: false
     initial_value: 'false'
 
+
+# Shows one of the UIs, see the top of this file.
+ui_host:
+  id: ui
+  select:
+    name: "Oberfläche"
+
 wifi:
   # Without power saving the radio answers in a few ms instead of 200-2000 ms; MA and the Home tile need that.
   power_save_mode: none
@@ -286,7 +296,7 @@ wifi:
     - globals.set:
         id: wifi_connected
         value: 'true'
-    - script.execute: ui_wifi_connected
+    - lambda: id(ui).send(ui_host::WIFI_CONNECTED);
 
 # Setup page on the access point for entering a new Wi-Fi network.
 captive_portal:
@@ -334,11 +344,11 @@ time:
       - 2.pool.ntp.org
     timezone: "Europe/Berlin"
     on_time_sync:
-      - script.execute: ui_time_changed
+      - lambda: id(ui).send(ui_host::TIME_CHANGED);
     on_time:
       - seconds: 0
         then:
-          - script.execute: ui_time_changed
+          - lambda: id(ui).send(ui_host::TIME_CHANGED);
 
 interval:
   - interval: 500ms
@@ -364,17 +374,15 @@ ota:
       # The main loop stalls during the upload, so the media player stop would only take effect
       # afterwards. Mute the I2S speaker directly; the speaker applies its mute in its own task.
       - lambda: id(i2s_speaker).set_mute_state(true);
-      - script.execute: ui_ota_begin
+      - lambda: id(ui).send(ui_host::OTA_BEGIN);
       - delay: 300ms
     on_progress:
-      - script.execute:
-          id: ui_ota_progress
-          percent: !lambda "return x;"
+      - lambda: id(ui).ota_progress(x);
     on_end:
-      - script.execute: ui_ota_end
+      - lambda: id(ui).send(ui_host::OTA_END);
     on_error:
       - lambda: id(i2s_speaker).set_mute_state(false);
-      - script.execute: ui_ota_error
+      - lambda: id(ui).send(ui_host::OTA_ERROR);
 
 speaker:
   # Hardware speaker output
@@ -441,7 +449,7 @@ number:
     optimistic: true
     restore_value: true
     on_value:
-      - script.execute: ui_setting_changed
+      - lambda: id(ui).send(ui_host::SETTING_CHANGED);
 
   - platform: template
     name: "EQ Bass"
@@ -456,7 +464,7 @@ number:
     set_action:
       - lambda: "id(speaker_eq).set_band_gain(1, -x);"
     on_value:
-      - script.execute: ui_setting_changed
+      - lambda: id(ui).send(ui_host::SETTING_CHANGED);
 
   - platform: template
     name: "EQ Mid"
@@ -471,7 +479,7 @@ number:
     set_action:
       - lambda: "id(speaker_eq).set_band_gain(2, x);"
     on_value:
-      - script.execute: ui_setting_changed
+      - lambda: id(ui).send(ui_host::SETTING_CHANGED);
 
   - platform: template
     name: "EQ Treble"
@@ -486,7 +494,7 @@ number:
     set_action:
       - lambda: "id(speaker_eq).set_band_gain(3, x);"
     on_value:
-      - script.execute: ui_setting_changed
+      - lambda: id(ui).send(ui_host::SETTING_CHANGED);
 
 sendspin:
   id: sendspin_hub
@@ -528,14 +536,14 @@ media_player:
       - globals.set:
           id: is_now_playing
           value: 'true'
-      - script.execute: ui_play_started
+      - lambda: id(ui).send(ui_host::PLAY_STARTED);
     on_pause:
-      - script.execute: ui_paused
+      - lambda: id(ui).send(ui_host::PAUSED);
     on_idle:
       - globals.set:
           id: is_now_playing
           value: 'false'
-      - script.execute: ui_idle
+      - lambda: id(ui).send(ui_host::IDLE);
     on_volume:
       # A volume above zero ends a mute from Home Assistant or Music Assistant; the
       # player keeps the mute flag separately and restores it after a reboot.
@@ -544,7 +552,7 @@ media_player:
             lambda: "return id(media_player_sendspin).is_muted() && id(media_player_sendspin).volume > 0.001f;"
           then:
             - media_player.unmute: media_player_sendspin
-      - script.execute: ui_volume_changed
+      - lambda: id(ui).send(ui_host::VOLUME_CHANGED);
 
 sensor:
   # Position and length of the Sendspin track in ms, for the progress row.
@@ -554,14 +562,14 @@ sensor:
     internal: true
     on_value:
       - script.execute: update_live
-      - script.execute: ui_progress_changed
+      - lambda: id(ui).send(ui_host::PROGRESS_CHANGED);
   - platform: sendspin
     type: track_duration
     id: sendspin_duration
     internal: true
     on_value:
       - script.execute: update_live
-      - script.execute: ui_track_changed
+      - lambda: id(ui).send(ui_host::TRACK_CHANGED);
 
   # Position and length of the AirPlay track in ms.
   - platform: airplay
@@ -570,14 +578,14 @@ sensor:
     internal: true
     on_value:
       - script.execute: update_live
-      - script.execute: ui_progress_changed
+      - lambda: id(ui).send(ui_host::PROGRESS_CHANGED);
   - platform: airplay
     type: track_duration
     id: airplay_duration
     internal: true
     on_value:
       - script.execute: update_live
-      - script.execute: ui_track_changed
+      - lambda: id(ui).send(ui_host::TRACK_CHANGED);
 
   # Memory diagnostics in KB, to see whether internal RAM or PSRAM runs low.
   - platform: template
@@ -600,6 +608,12 @@ sensor:
     lambda: "return heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024.0f;"
 
 text_sensor:
+  # Name of the Wi-Fi network for the info pages.
+  - platform: wifi_info
+    ssid:
+      id: wifi_ssid
+      internal: true
+
   # Device name of the AirPlay sender, e.g. "Marcus' iPhone"; empty while nothing plays. Shown at the top
   # left of the playing screen.
   - platform: airplay
@@ -611,7 +625,7 @@ text_sensor:
           condition:
             lambda: "return id(airplay_active);"
           then:
-            - script.execute: ui_track_changed
+            - lambda: id(ui).send(ui_host::TRACK_CHANGED);
   - platform: airplay
     type: title
     id: airplay_title
@@ -621,7 +635,7 @@ text_sensor:
           condition:
             lambda: "return id(airplay_active);"
           then:
-            - script.execute: ui_track_changed
+            - lambda: id(ui).send(ui_host::TRACK_CHANGED);
   - platform: airplay
     type: artist
     id: airplay_artist
@@ -631,7 +645,7 @@ text_sensor:
           condition:
             lambda: "return id(airplay_active);"
           then:
-            - script.execute: ui_track_changed
+            - lambda: id(ui).send(ui_host::TRACK_CHANGED);
 
   # Name of the station playing from the list, for Home Assistant.
   - platform: template
@@ -662,7 +676,7 @@ text_sensor:
           condition:
             lambda: "return !id(radio_active) && !id(airplay_active);"
           then:
-            - script.execute: ui_track_changed
+            - lambda: id(ui).send(ui_host::TRACK_CHANGED);
 
   - platform: sendspin
     type: artist
@@ -673,7 +687,7 @@ text_sensor:
           condition:
             lambda: "return !id(radio_active) && !id(airplay_active);"
           then:
-            - script.execute: ui_track_changed
+            - lambda: id(ui).send(ui_host::TRACK_CHANGED);
 
 # Covers need the display component; the UI package adds the display, if there is one.
 display: []
@@ -689,14 +703,14 @@ image:
       id: sendspin_cover_art
     on_image_display:
       - lambda: "id(sendspin_has_cover) = true;"
-      - script.execute: ui_cover_changed
+      - lambda: id(ui).send(ui_host::COVER_CHANGED);
     on_image_clear:
       - lambda: "id(sendspin_has_cover) = false;"
-      - script.execute: ui_cover_changed
+      - lambda: id(ui).send(ui_host::COVER_CHANGED);
     on_image_error:
       - logger.log: "Cover art: no image available"
       - lambda: "id(sendspin_has_cover) = false;"
-      - script.execute: ui_cover_changed
+      - lambda: id(ui).send(ui_host::COVER_CHANGED);
 
   # Cover from the AirPlay sender, while AirPlay plays.
   - platform: airplay
@@ -705,47 +719,66 @@ image:
     resize: ${cover_size}x${cover_size}
     on_image_update:
       - lambda: "id(airplay_has_cover) = true;"
-      - script.execute: ui_cover_changed
+      - lambda: id(ui).send(ui_host::COVER_CHANGED);
     on_image_clear:
       - lambda: "id(airplay_has_cover) = false;"
-      - script.execute: ui_cover_changed
+      - lambda: id(ui).send(ui_host::COVER_CHANGED);
     on_image_error:
       - logger.log: "AirPlay cover could not be decoded"
 
 script:
   ######## Actions ########
 
+  - id: ui_up
+    then:
+      - lambda: id(ui).send(ui_host::UP);
+  - id: ui_down
+    then:
+      - lambda: id(ui).send(ui_host::DOWN);
+  - id: ui_enter
+    then:
+      - lambda: id(ui).send(ui_host::ENTER);
+  - id: ui_back
+    then:
+      - lambda: id(ui).send(ui_host::BACK);
+  - id: ui_next
+    then:
+      - lambda: id(ui).send(ui_host::NEXT);
+  - id: ui_prev
+    then:
+      - lambda: id(ui).send(ui_host::PREV);
+
   - id: volume_up
     then:
-      - script.execute: ui_wake
+      - lambda: id(ui).send(ui_host::WAKE);
       - script.execute:
           id: volume_step
           dir: 1
 
   - id: volume_down
     then:
-      - script.execute: ui_wake
+      - lambda: id(ui).send(ui_host::WAKE);
       - script.execute:
           id: volume_step
           dir: -1
 
   - id: station_next
     then:
-      - script.execute: ui_wake
+      - lambda: id(ui).send(ui_host::WAKE);
       - script.execute:
           id: station_step
           dir: 1
 
   - id: station_prev
     then:
-      - script.execute: ui_wake
+      - lambda: id(ui).send(ui_host::WAKE);
       - script.execute:
           id: station_step
           dir: -1
 
   - id: mute_toggle
     then:
-      - script.execute: ui_wake
+      - lambda: id(ui).send(ui_host::WAKE);
       - if:
           condition:
             lambda: "return id(media_player_sendspin).is_muted();"
@@ -756,7 +789,7 @@ script:
 
   - id: power_toggle
     then:
-      - script.execute: ui_wake
+      - lambda: id(ui).send(ui_host::WAKE);
       - if:
           condition:
             or:
@@ -899,9 +932,9 @@ script:
           if (id(station_index) >= (int) names.size()) id(station_index) = 0;
           ESP_LOGI("radio", "%u stations loaded (%s)", (unsigned) names.size(),
                    blob[0] ? "stored list" : "defaults");
-      - script.execute: ui_stations_loaded
+      - lambda: id(ui).send(ui_host::STATIONS_LOADED);
 
-  # Picking the station that is already playing only calls ui_station_selected with started = false.
+  # Picking the station that is already playing only sends station_selected with started = false.
   - id: play_station
     parameters:
       idx: int
@@ -910,9 +943,7 @@ script:
           condition:
             lambda: "return id(radio_active) && id(is_now_playing) && idx == id(station_index);"
           then:
-            - script.execute:
-                id: ui_station_selected
-                started: false
+            - lambda: id(ui).station_selected(false);
           else:
             - if:
                 condition:
@@ -933,9 +964,7 @@ script:
                       id: media_player_sendspin
                       media_url: !lambda "return id(station_urls)[idx];"
                   - lambda: "id(current_station).publish_state(id(station_names)[idx]);"
-                  - script.execute:
-                      id: ui_station_selected
-                      started: true
+                  - lambda: id(ui).station_selected(true);
                 else:
                   - logger.log:
                       level: WARN
@@ -980,4 +1009,4 @@ script:
               return true;
           then:
             - script.execute: update_live
-            - script.execute: ui_source_changed
+            - lambda: id(ui).send(ui_host::SOURCE_CHANGED);

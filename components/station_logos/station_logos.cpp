@@ -363,15 +363,10 @@ bool StationLogos::write_record_(int r, uint32_t key, const uint16_t *px) {
 
 void StationLogos::setup() {
   buf = static_cast<char *>(heap_caps_malloc(BUF_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-  for (auto &s : this->slots_)
-    s.px = static_cast<uint16_t *>(heap_caps_malloc(PIXEL_BYTES, MALLOC_CAP_SPIRAM));
   this->read_px_ = static_cast<uint16_t *>(heap_caps_malloc(PIXEL_BYTES, MALLOC_CAP_SPIRAM));
   this->rgb_ = static_cast<uint8_t *>(heap_caps_malloc(STORE * STORE * 3, MALLOC_CAP_SPIRAM));
   this->scaled_ = static_cast<uint8_t *>(heap_caps_malloc(STORE * STORE * 3, MALLOC_CAP_SPIRAM));
-  bool ok = buf != nullptr && this->read_px_ != nullptr && this->rgb_ != nullptr && this->scaled_ != nullptr;
-  for (auto &s : this->slots_)
-    ok &= s.px != nullptr;
-  if (!ok) {
+  if (buf == nullptr || this->read_px_ == nullptr || this->rgb_ == nullptr || this->scaled_ == nullptr) {
     ESP_LOGE(TAG, "No PSRAM for the logo buffers; logos disabled");
     return;
   }
@@ -417,7 +412,7 @@ void StationLogos::load(const std::vector<std::string> &names, const std::vector
 }
 
 const lv_image_dsc_t *StationLogos::get(int slot, size_t i, int size, bool dim) {
-  if (slot < 0 || slot >= SLOT_COUNT || size < 8 || size > STORE || this->slots_[slot].px == nullptr)
+  if (slot < 0 || slot >= SLOT_COUNT || size < 8 || size > STORE)
     return nullptr;
   int r;
   uint32_t key;
@@ -431,6 +426,10 @@ const lv_image_dsc_t *StationLogos::get(int slot, size_t i, int size, bool dim) 
   Slot &s = this->slots_[slot];
   if (s.key == key && s.size == size && s.dim == dim)
     return &s.dsc;
+  if (s.px == nullptr)
+    s.px = static_cast<uint16_t *>(heap_caps_malloc(PIXEL_BYTES, MALLOC_CAP_SPIRAM));
+  if (s.px == nullptr)
+    return nullptr;
   if (!this->read_record_(r, this->read_px_))
     return nullptr;
   for (int k = 0; k < STORE * STORE; k++)

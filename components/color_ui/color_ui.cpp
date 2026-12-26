@@ -460,7 +460,7 @@ struct Entry {
   bool playing = false;
 };
 
-int entry_count() { return menu == STATIONS ? 1 + station_count() : 4; }
+int entry_count() { return menu == STATIONS ? 1 + station_count() : menu == SETTINGS && hooks.next_ui ? 5 : 4; }
 
 Entry entry(int i) {
   Entry e;
@@ -483,7 +483,7 @@ Entry entry(int i) {
     e.text = setting_name(DIM);
     e.value = unit.empty() ? number : number + " " + unit;
   } else {
-    e.text = i == 1 ? "Klang" : "Info";
+    e.text = i == 1 ? "Klang" : i == 3 ? "Info" : "Oberfläche";
   }
   return e;
 }
@@ -761,6 +761,7 @@ void draw_ota(uint32_t color, const char *message) {
 // ---------------- interface ----------------
 
 void start(lv_obj_t *parent, const Fonts &fonts) {
+  if (canvas != nullptr) return;
   font = fonts;
   lv_obj_remove_flag(parent, LV_OBJ_FLAG_SCROLLABLE);
   canvas = lv_obj_create(parent);
@@ -768,6 +769,12 @@ void start(lv_obj_t *parent, const Fonts &fonts) {
   lv_obj_set_size(canvas, W, H);
   lv_obj_remove_flag(canvas, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_add_event_cb(canvas, paint, LV_EVENT_DRAW_MAIN, nullptr);
+}
+
+void show() {
+  screen = hooks.read().wifi ? CLOCK : BOOT;
+  connected.on = connecting.on = volume_shown.on = false;
+  cover_event = logos_event = true;
   sync();
 }
 
@@ -864,8 +871,10 @@ void click() {
       open_list(SOUND, 1);
     } else if (sel == 2) {
       open_value(DIM);
-    } else {
+    } else if (sel == 3) {
       open(INFO);
+    } else {
+      hooks.next_ui();
     }
   }
 }

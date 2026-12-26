@@ -577,6 +577,7 @@ float ota_percent = 0;
 // ---------------- interface ----------------
 
 void start(lv_obj_t *parent, const Fonts &fonts) {
+  if (root != nullptr) return;
   font = fonts;
   root = parent;
   lv_obj_set_style_bg_color(root, lv_color_hex(BG), 0);
@@ -644,7 +645,12 @@ void start(lv_obj_t *parent, const Fonts &fonts) {
   lv_arc_set_bg_angles(scroll, 0, SCROLL_SPAN);
   lv_obj_set_style_arc_color(scroll, lv_color_hex(TEXT), LV_PART_INDICATOR);
   no_stations.create(select_layer, CENTER - lv_font_get_line_height(font.bold20) / 2, 180, font.bold20, TEXT);
+}
 
+void show() {
+  screen = hooks.read().wifi ? CLOCK : BOOT;
+  connected.on = connecting.on = volume_shown.on = false;
+  cover_event = logos_event = true;
   sync();
 }
 

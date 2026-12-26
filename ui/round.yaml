@@ -7,24 +7,14 @@ substitutions:
   # Side of the stored logos and covers in pixels, ART in round_ui.h.
   cover_size: "80"
 
-esp32:
-  # Storage for station logos. ESPHome shrinks the two app partitions to make room.
-  partitions:
-    - name: logos
-      type: data
-      subtype: spiffs
-      size: 0x180000
-
 external_components:
   - source: github://mvoss96/esphome-webradio@main
     components: [station_logos, round_ui]
     refresh: 10s
 
-# The UI copies each logo right away, so one display buffer is enough.
 station_logos:
   id: logos
   size: ${cover_size}
-  slots: 1
 
 round_ui:
 
@@ -83,150 +73,121 @@ interval:
   - interval: 50ms
     then:
       - lambda: |-
+          if (lv_screen_active() != id(round_page)->obj) return;
           if (id(logos)->take_changed()) round_ui::logos_changed();
           round_ui::sync();
 
+# How the core drives this UI; the events are described in core.yaml.
+ui_host:
+  uis:
+    - name: Rund
+      # Connect the UI to the core and show it.
+      on_show:
+        - lambda: |-
+            round_ui::hooks.read = []() {
+              round_ui::State s;
+              auto *p = id(media_player_sendspin);
+              s.wifi = id(wifi_connected);
+              s.wifi_setup = wifi::global_wifi_component->is_ap_active();
+              s.ap_ssid = std::string(wifi::global_wifi_component->get_ap().get_ssid().c_str());
+              s.playing = id(is_now_playing);
+              s.paused = p->state == media_player::MEDIA_PLAYER_STATE_PAUSED;
+              // The core keeps radio_active and airplay_active after the end.
+              s.source = !s.playing           ? round_ui::NONE
+                         : id(radio_active)   ? round_ui::RADIO
+                         : id(airplay_active) ? round_ui::AIRPLAY
+                                              : round_ui::SENDSPIN;
+              s.station = id(station_index);
+              s.stations = &id(station_names);
+              float pos = NAN, len = NAN;
+              if (s.source == round_ui::AIRPLAY) {
+                s.title = id(airplay_title).state;
+                s.artist = id(airplay_artist).state;
+                pos = id(airplay_progress).state;
+                len = id(airplay_duration).state;
+              } else if (s.source == round_ui::SENDSPIN) {
+                s.title = id(sendspin_title).state;
+                s.artist = id(sendspin_artist).state;
+                pos = id(sendspin_progress).state;
+                len = id(sendspin_duration).state;
+              }
+              s.pos_s = std::isnan(pos) ? 0 : pos / 1000;
+              s.len_s = std::isnan(len) ? 0 : len / 1000;
+              s.live = id(progress_live);
+              s.volume = p->volume;
+              s.muted = p->is_muted();
+              const auto now = id(ha_time).now();
+              s.time_valid = now.is_valid();
+              if (s.time_valid) {
+                s.hour = now.hour;
+                s.minute = now.minute;
+                s.day = now.day_of_month;
+                s.month = now.month;
+                s.weekday = now.day_of_week - 1;
+              }
+              return s;
+            };
+            round_ui::hooks.millis = []() -> uint32_t { return millis(); };
+            round_ui::hooks.play = [](int i) { id(play_station)->execute(i); };
+            round_ui::hooks.volume_step = [](int dir) { id(volume_step)->execute(dir); };
+            round_ui::hooks.stop = []() {
+              id(media_player_sendspin)->make_call().set_command(media_player::MEDIA_PLAYER_COMMAND_STOP).perform();
+            };
+            round_ui::hooks.initials = [](const std::string &name) { return station_logos::initials(name); };
+            round_ui::hooks.logo = [](int station, int size) { return id(logos)->get(0, station, size, false); };
+            round_ui::hooks.cover = []() -> const lv_image_dsc_t * {
+              if (id(airplay_active)) return id(airplay_has_cover) ? id(airplay_cover)->get_lv_image_dsc() : nullptr;
+              return id(sendspin_has_cover) ? id(sendspin_cover_art)->get_lv_image_dsc() : nullptr;
+            };
+            round_ui::start(id(round_page)->obj, {id(round_b20)->get_lv_font(), id(round_b16)->get_lv_font(),
+                                                  id(round_b13)->get_lv_font(), id(round_t14)->get_lv_font(),
+                                                  id(round_n44)->get_lv_font()});
+            round_ui::show();
+        - lvgl.page.show: round_page
+        - script.execute: display_wake
+      on_stations_loaded:
+        - lambda: "id(logos)->load(id(station_names), id(station_urls), id(station_logo_urls));"
+      on_station_selected:
+        - lambda: round_ui::station_selected();
+        - script.execute: display_wake
+      on_source_changed:
+        - lambda: round_ui::cover_changed();
+      on_play_started:
+        - script.execute: display_wake
+      on_volume_changed:
+        - lambda: round_ui::volume_changed();
+      on_cover_changed:
+        - lambda: round_ui::cover_changed();
+      # The main loop stalls during the upload, so the light would only take effect afterwards.
+      # Set the backlight output directly.
+      on_ota_begin:
+        - script.stop: display_wake
+        - lambda: |-
+            id(output_blk).set_level(1.0f);
+            round_ui::ota_begin();
+      on_ota_progress:
+        - lambda: round_ui::ota_progress(percent);
+      on_ota_end:
+        - lambda: round_ui::ota_end();
+      on_ota_error:
+        - lambda: round_ui::ota_error();
+        - script.execute: display_wake
+      on_wake:
+        - script.execute: display_wake
+      on_up:
+        - lambda: "if (!id(display_dimmed)) round_ui::turn(1);"
+        - script.execute: display_wake
+      on_down:
+        - lambda: "if (!id(display_dimmed)) round_ui::turn(-1);"
+        - script.execute: display_wake
+      on_enter:
+        - lambda: "if (!id(display_dimmed)) round_ui::click();"
+        - script.execute: display_wake
+      on_back:
+        - lambda: "if (!id(display_dimmed)) round_ui::hold();"
+        - script.execute: display_wake
+
 script:
-  ######## Hooks called by core.yaml ########
-
-  # Connect the UI to the core and show the startup screen.
-  - id: ui_boot
-    then:
-      - lambda: |-
-          round_ui::hooks.read = []() {
-            round_ui::State s;
-            auto *p = id(media_player_sendspin);
-            s.wifi = id(wifi_connected);
-            s.wifi_setup = wifi::global_wifi_component->is_ap_active();
-            s.ap_ssid = std::string(wifi::global_wifi_component->get_ap().get_ssid().c_str());
-            s.playing = id(is_now_playing);
-            s.paused = p->state == media_player::MEDIA_PLAYER_STATE_PAUSED;
-            // The core keeps radio_active and airplay_active after the end.
-            s.source = !s.playing           ? round_ui::NONE
-                       : id(radio_active)   ? round_ui::RADIO
-                       : id(airplay_active) ? round_ui::AIRPLAY
-                                            : round_ui::SENDSPIN;
-            s.station = id(station_index);
-            s.stations = &id(station_names);
-            float pos = NAN, len = NAN;
-            if (s.source == round_ui::AIRPLAY) {
-              s.title = id(airplay_title).state;
-              s.artist = id(airplay_artist).state;
-              pos = id(airplay_progress).state;
-              len = id(airplay_duration).state;
-            } else if (s.source == round_ui::SENDSPIN) {
-              s.title = id(sendspin_title).state;
-              s.artist = id(sendspin_artist).state;
-              pos = id(sendspin_progress).state;
-              len = id(sendspin_duration).state;
-            }
-            s.pos_s = std::isnan(pos) ? 0 : pos / 1000;
-            s.len_s = std::isnan(len) ? 0 : len / 1000;
-            s.live = id(progress_live);
-            s.volume = p->volume;
-            s.muted = p->is_muted();
-            const auto now = id(ha_time).now();
-            s.time_valid = now.is_valid();
-            if (s.time_valid) {
-              s.hour = now.hour;
-              s.minute = now.minute;
-              s.day = now.day_of_month;
-              s.month = now.month;
-              s.weekday = now.day_of_week - 1;
-            }
-            return s;
-          };
-          round_ui::hooks.millis = []() -> uint32_t { return millis(); };
-          round_ui::hooks.play = [](int i) { id(play_station)->execute(i); };
-          round_ui::hooks.volume_step = [](int dir) { id(volume_step)->execute(dir); };
-          round_ui::hooks.stop = []() {
-            id(media_player_sendspin)->make_call().set_command(media_player::MEDIA_PLAYER_COMMAND_STOP).perform();
-          };
-          round_ui::hooks.initials = [](const std::string &name) { return station_logos::initials(name); };
-          round_ui::hooks.logo = [](int station, int size) { return id(logos)->get(0, station, size, false); };
-          round_ui::hooks.cover = []() -> const lv_image_dsc_t * {
-            if (id(airplay_active)) return id(airplay_has_cover) ? id(airplay_cover)->get_lv_image_dsc() : nullptr;
-            return id(sendspin_has_cover) ? id(sendspin_cover_art)->get_lv_image_dsc() : nullptr;
-          };
-          round_ui::start(id(round_page)->obj, {id(round_b20)->get_lv_font(), id(round_b16)->get_lv_font(),
-                                                id(round_b13)->get_lv_font(), id(round_t14)->get_lv_font(),
-                                                id(round_n44)->get_lv_font()});
-      - script.execute: display_wake
-
-  # The screens read the state of the core on every sync; most hooks have nothing left to do.
-  - id: ui_wifi_connected
-    then: []
-  - id: ui_time_changed
-    then: []
-
-  - id: ui_stations_loaded
-    then:
-      - lambda: "id(logos)->load(id(station_names), id(station_urls), id(station_logo_urls));"
-
-  - id: ui_station_selected
-    parameters:
-      started: bool
-    then:
-      - lambda: round_ui::station_selected();
-      - script.execute: display_wake
-
-  - id: ui_source_changed
-    then:
-      - lambda: round_ui::cover_changed();
-
-  - id: ui_play_started
-    then:
-      - script.execute: display_wake
-
-  - id: ui_paused
-    then: []
-  - id: ui_idle
-    then: []
-
-  - id: ui_volume_changed
-    then:
-      - lambda: round_ui::volume_changed();
-
-  - id: ui_track_changed
-    then: []
-  - id: ui_progress_changed
-    then: []
-
-  - id: ui_cover_changed
-    then:
-      - lambda: round_ui::cover_changed();
-
-  - id: ui_setting_changed
-    then: []
-
-  # The main loop stalls during the upload, so the light would only take effect afterwards.
-  # Set the backlight output directly.
-  - id: ui_ota_begin
-    then:
-      - script.stop: display_wake
-      - lambda: |-
-          id(output_blk).set_level(1.0f);
-          round_ui::ota_begin();
-
-  - id: ui_ota_progress
-    parameters:
-      percent: float
-    then:
-      - lambda: round_ui::ota_progress(percent);
-
-  - id: ui_ota_end
-    then:
-      - lambda: round_ui::ota_end();
-
-  - id: ui_ota_error
-    then:
-      - lambda: round_ui::ota_error();
-      - script.execute: display_wake
-
-  - id: ui_wake
-    then:
-      - script.execute: display_wake
-
   ######## Backlight ########
 
   # Full brightness, dimmed again after "Display abdunkeln nach".
@@ -253,20 +214,3 @@ script:
                 transition_length: 1s
 
   ######## Navigation actions, called by the input packages (inputs/) ########
-
-  - id: ui_up
-    then:
-      - lambda: "if (!id(display_dimmed)) round_ui::turn(1);"
-      - script.execute: display_wake
-  - id: ui_down
-    then:
-      - lambda: "if (!id(display_dimmed)) round_ui::turn(-1);"
-      - script.execute: display_wake
-  - id: ui_enter
-    then:
-      - lambda: "if (!id(display_dimmed)) round_ui::click();"
-      - script.execute: display_wake
-  - id: ui_back
-    then:
-      - lambda: "if (!id(display_dimmed)) round_ui::hold();"
-      - script.execute: display_wake

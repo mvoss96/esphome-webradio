@@ -1,6 +1,9 @@
 # JD9853 2.01" IPS 240x296 in landscape (296x240) instead of the ST7735. Wired like the ST7735:
 # SCL and SDA on the SPI bus, CS GPIO17, DC GPIO18, RES GPIO08, BL on the backlight pin.
-# Use it after the UI package: files: [core.yaml, ui/lvgl.yaml, displays/jd9853-296x240.yaml]
+# Use it after ui/lvgl.yaml: files: [core.yaml, ui/lvgl.yaml, displays/jd9853-296x240.yaml, ...]
+packages:
+  st7735: !include st7735-160x128.yaml
+
 substitutions:
   screen_width: 296
   screen_height: 240
