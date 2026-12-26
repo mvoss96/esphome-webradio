@@ -429,11 +429,12 @@ void draw_clock() {
   static const char *const MONTHS[] = {"Januar", "Februar", "März", "April", "Mai", "Juni", "Juli",
                                        "August", "September", "Oktober", "November", "Dezember"};
   canvas.rect(0, 0, W, H, BLACK);
-  canvas.text(W / 2, 84, s.time_valid ? clock_text() : "--:--", font.number74, CLOCK_TEXT, CENTER);
+  // Every time fits in this font; 04:44 is the widest.
+  canvas.text(W / 2, 70, s.time_valid ? clock_text() : "--:--", font.bold58, CLOCK_TEXT, CENTER);
   if (!s.time_valid) return;
   const std::string day = DAYS[s.weekday % 7], rest = ", " + number_text(s.day) + ". " + MONTHS[(s.month + 11) % 12];
   const bool fits = text_width(day + rest, font.medium15) <= TEXT_W;
-  canvas.text(W / 2, 112, (fits ? day : day.substr(0, 2)) + rest, font.medium15, CLOCK_DATE, CENTER);
+  canvas.text(W / 2, 98, (fits ? day : day.substr(0, 2)) + rest, font.medium15, CLOCK_DATE, CENTER);
 }
 
 /// Bands over the full width; the selected one is taller. All heights follow list_pos.

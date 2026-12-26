@@ -30,7 +30,7 @@ font:
   - {file: "gfonts://Barlow Semi Condensed@500", id: color_m17, size: 17, bpp: 4, glyphsets: [GF_Latin_Core]}
   - {file: "gfonts://Barlow Semi Condensed@500", id: color_m15, size: 15, bpp: 4, glyphsets: [GF_Latin_Core]}
   - {file: "gfonts://Barlow Semi Condensed@700", id: color_n92, size: 92, bpp: 4, glyphs: "0123456789"}
-  - {file: "gfonts://Barlow Semi Condensed@700", id: color_n74, size: 74, bpp: 4, glyphs: "0123456789:+-."}
+  - {file: "gfonts://Barlow Semi Condensed@700", id: color_n74, size: 74, bpp: 4, glyphs: "0123456789+-."}
 
 lvgl:
   default_font: color_m15

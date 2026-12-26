@@ -55,7 +55,7 @@ struct Fonts {
   const lv_font_t *bold58, *bold46, *bold35, *bold29, *bold25, *bold21, *bold17;
   const lv_font_t *medium17, *medium15;
   const lv_font_t *number92;  // digits
-  const lv_font_t *number74;  // digits and : + - .
+  const lv_font_t *number74;  // digits and + - .
 };
 
 /// Create the drawing area on parent (a 160 x 128 page). Later calls do nothing.
