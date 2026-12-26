@@ -106,7 +106,7 @@ esp32:
     type: esp-idf
 
 external_components:
-  - source: github://mvoss96/esphome-webradio@main
+  - source: github://mvoss96/esphome-webradio@ui-switch
     components: [equalizer, radio_web, ui_host]
     refresh: 10s
   # AirPlay receiver (hub, media source, text sensors, cover image).

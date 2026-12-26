@@ -8,7 +8,7 @@
 # screen, so no other UI can be added.
 
 external_components:
-  - source: github://mvoss96/esphome-webradio@main
+  - source: github://mvoss96/esphome-webradio@ui-switch
     components: [retro_ui]
     refresh: 10s
 

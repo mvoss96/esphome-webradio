@@ -8,7 +8,7 @@ substitutions:
   cover_size: "80"
 
 external_components:
-  - source: github://mvoss96/esphome-webradio@main
+  - source: github://mvoss96/esphome-webradio@ui-switch
     components: [station_logos, round_ui]
     refresh: 10s
 
