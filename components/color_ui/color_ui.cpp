@@ -263,7 +263,7 @@ Entry entry(int i) {
     e.text = setting_name(DIM);
     e.value = unit.empty() ? number : number + " " + unit;
   } else {
-    e.text = i == 1 ? "Klang" : i == 3 ? "Info" : "Oberfläche";
+    e.text = i == 1 ? "Klang" : i == entry_count() - 1 ? "Info" : "Design";
   }
   return e;
 }
@@ -397,7 +397,8 @@ void draw_volume(const Look &look) {
   fill_screen(look, level.value());
   const int percent = lroundf(volume() * 100);
   if (percent == 0) {
-    canvas.text(W / 2, 81, "Stumm", font.bold46, look.ink, CENTER);
+    // The symbol sits 2 pixels right of the middle of its glyph.
+    canvas.text(W / 2 - 2, 97, "\U000F075F", font.mute, look.ink, CENTER);
   } else {
     canvas.text(W / 2, 95, number_text(percent), font.number92, look.ink, CENTER);
   }
@@ -628,7 +629,7 @@ void click() {
   } else if (screen == VALUE) {
     close_value();
   } else if (screen == INFO) {
-    open_list(SETTINGS, 3);
+    open_list(SETTINGS, entry_count() - 1);
   } else if (screen == LIST) {
     if (menu == STATIONS) {
       if (sel == 0) open_list(SETTINGS, 1);
@@ -641,10 +642,10 @@ void click() {
       open_list(SOUND, 1);
     } else if (sel == 2) {
       open_value(DIM);
-    } else if (sel == 3) {
-      open(INFO);
-    } else {
+    } else if (sel < entry_count() - 1) {
       hooks.next_ui();
+    } else {
+      open(INFO);
     }
   }
 }
@@ -659,7 +660,7 @@ void hold() {
   } else if (screen == VALUE) {
     close_value();
   } else if (screen == INFO) {
-    open_list(SETTINGS, 3);
+    open_list(SETTINGS, entry_count() - 1);
   } else if (screen == LIST) {
     if (menu == STATIONS) home();
     else if (menu == SETTINGS) open_list(STATIONS, 0);

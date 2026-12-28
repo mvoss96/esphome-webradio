@@ -24,7 +24,8 @@ constexpr uint32_t AMBER = 0xF2B44B;
 constexpr uint32_t BAR_TRACK = 0x55585F;
 constexpr int BAR_W = 140;  // progress bar of a track
 
-// Station list: the selected station in the middle on a bar, two neighbours above and below.
+// Station list: the selected station in the middle on a bar, two neighbours above and below. With another UI
+// the entry "Design" comes before the first station.
 constexpr uint32_t SELECTED = 0x202028;
 struct RowLayout {
   int offset;  // from the selected station
@@ -224,16 +225,18 @@ void copy_dark(const lv_image_dsc_t *cover, Picture &dst) {
       dst.px[y * n + x] = bg.mix(pixel(cover, x * cover->header.w / n, y * cover->header.h / n), 0.38f).to565();
 }
 
-/// A station as a disc: its logo, or initials on grey while there is none.
+/// A station as a disc: its logo, or initials on grey while there is none. Also shows a symbol on grey.
 struct Disc {
   lv_obj_t *box = nullptr, *image = nullptr, *initials = nullptr;
   Picture pic;
   int size = 0;
   uint32_t background = BG;
+  const lv_font_t *letters = nullptr;
 
   void create(lv_obj_t *parent, int x, int y, int side, const lv_font_t *font, uint32_t bg = BG) {
     size = side;
     background = bg;
+    letters = font;
     box = lv_obj_create(parent);
     lv_obj_remove_style_all(box);
     lv_obj_set_size(box, size, size);
@@ -242,24 +245,30 @@ struct Disc {
     lv_obj_set_style_bg_color(box, lv_color_hex(TILE), 0);
     initials = lv_label_create(box);
     lv_obj_center(initials);
-    lv_obj_set_style_text_font(initials, font, 0);
     lv_obj_set_style_text_color(initials, lv_color_hex(SUB), 0);
     image = lv_image_create(box);
     lv_obj_center(image);
   }
   void set(int station, const std::string &name) {
     const lv_image_dsc_t *logo = hooks.logo(station, size);
-    const bool has = logo != nullptr && pic.alloc(size);
-    if (has) {
-      copy_disc(logo, pic, background);
-      lv_image_set_src(image, &pic.dsc);
-      lv_obj_invalidate(image);
-    } else {
-      lv_label_set_text(initials, hooks.initials(name).c_str());
+    if (logo == nullptr || !pic.alloc(size)) {
+      set_text(hooks.initials(name).c_str(), letters);
+      return;
     }
-    show(image, has);
-    show(initials, !has);
-    lv_obj_set_style_bg_opa(box, has ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
+    copy_disc(logo, pic, background);
+    lv_image_set_src(image, &pic.dsc);
+    lv_obj_invalidate(image);
+    show_picture(true);
+  }
+  void set_text(const char *text, const lv_font_t *font) {
+    lv_obj_set_style_text_font(initials, font, 0);
+    lv_label_set_text(initials, text);
+    show_picture(false);
+  }
+  void show_picture(bool on) {
+    show(image, on);
+    show(initials, !on);
+    lv_obj_set_style_bg_opa(box, on ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
   }
 };
 
@@ -296,12 +305,15 @@ Disc art;
 Row rows[std::size(ROWS)];
 Picture cover_pic;
 
-int sel = 0;             // selected station
-int shown_sel = -1;      // station drawn as selected
+constexpr int DESIGN = -1, UNDRAWN = -2;
+int sel = 0;              // selected station or DESIGN
+int shown_sel = UNDRAWN;  // entry drawn as selected
 std::string art_key;     // what the playing screen shows
 int clock_minute = -1;   // minute the hands show
 
 int station_count() { return s.stations != nullptr ? (int) s.stations->size() : 0; }
+int first_entry() { return hooks.next_ui ? DESIGN : 0; }
+int last_entry() { return std::max(first_entry(), station_count() - 1); }
 std::string station_name(int i) { return i >= 0 && i < station_count() ? (*s.stations)[i] : ""; }
 
 void point(float r, float deg, float &x, float &y) {
@@ -374,7 +386,7 @@ std::string time_text(float seconds) {
 void open(Screen next) {
   if (next == SELECT) {
     sel = std::clamp(s.station, 0, std::max(0, station_count() - 1));
-    shown_sel = -1;
+    shown_sel = UNDRAWN;
     menu.set(20000);
   }
   if (next == PLAY) idle.set(2000);
@@ -512,26 +524,30 @@ void draw_hands(lv_event_t *e) {
 
 void draw_select() {
   set_ring(NO_RING);
-  const int n = station_count();
+  const int stations = station_count(), first = first_entry(), n = stations - first;
   no_stations.set(n == 0 ? "Keine Sender" : "");
   show(selected_bar, n > 0);
   show(scroll, n > 1);
-  sel = std::clamp(sel, 0, std::max(0, n - 1));
+  sel = std::clamp(sel, first, last_entry());
   if (sel == shown_sel && !logos_event) return;
   shown_sel = sel;
   for (size_t i = 0; i < std::size(ROWS); i++) {
     const int station = sel + ROWS[i].offset;
-    const bool on = station >= 0 && station < n;
+    const bool on = station >= first && station < stations;
+    const std::string text = station == DESIGN && on ? "Design" : station_name(station);
     show(rows[i].disc.box, on);
-    if (on) rows[i].disc.set(station, station_name(station));
+    if (on && station == DESIGN)
+      rows[i].disc.set_text("\uEB01", ROWS[i].offset == 0 ? font.icon24 : font.icon16);
+    else if (on)
+      rows[i].disc.set(station, text);
     Label &name = rows[i].name;
-    const int h = ROWS[i].offset == 0 ? fit(name, station_name(station), {font.bold20, font.bold16, font.bold13}, 1)
-                                      : fit(name, station_name(station), {font.text14}, 1);
+    const int h = ROWS[i].offset == 0 ? fit(name, text, {font.bold20, font.bold16, font.bold13}, 1)
+                                      : fit(name, text, {font.text14}, 1);
     lv_obj_set_y(name.o, ROWS[i].y - h / 2);
   }
   if (n > 1) {
     const int mark = std::max(5, SCROLL_SPAN / n);
-    const int start = (SCROLL_SPAN - mark) * sel / (n - 1);
+    const int start = (SCROLL_SPAN - mark) * (sel - first) / (n - 1);
     lv_arc_set_angles(scroll, start, start + mark);
   }
 }
@@ -706,13 +722,15 @@ void turn(int dir) {
     hooks.volume_step(dir);
   } else if (screen == SELECT) {
     menu.set(20000);
-    sel = std::clamp(sel + dir, 0, std::max(0, station_count() - 1));
+    sel = std::clamp(sel + dir, first_entry(), last_entry());
   }
 }
 
 void click() {
   if (screen == CLOCK || screen == PLAY) {
     open(SELECT);
+  } else if (screen == SELECT && sel == DESIGN) {
+    hooks.next_ui();
   } else if (screen == SELECT && station_count() > 0) {
     hooks.play(sel);
   }

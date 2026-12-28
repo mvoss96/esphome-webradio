@@ -56,6 +56,7 @@ struct Fonts {
   const lv_font_t *medium17, *medium15;
   const lv_font_t *number92;  // digits
   const lv_font_t *number74;  // digits and + - .
+  const lv_font_t *mute;      // U+F075F, a speaker with a cross
 };
 
 /// Create the drawing area on parent (a 160 x 128 page). Later calls do nothing.

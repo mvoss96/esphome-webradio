@@ -741,7 +741,7 @@ script:
                 id(menu_sel) = std::max(0, std::min(sel, (int) items.size() - 1));
                 render(c, items, id(menu_sel), id(logos), names);
 
-  # With another UI the settings list has a fifth row, "Oberfläche"; the rows move closer together to fit it.
+  # With another UI the settings list also has the row "Design" above Info; the rows move closer together to fit it.
   - id: place_settings
     then:
       - lambda: |-
@@ -753,7 +753,8 @@ script:
             for (uint32_t i = 0; i < lv_obj_get_child_count(box); i++) {
               lv_obj_t *label = lv_obj_get_child(box, i);
               if (!lv_obj_check_type(label, &lv_label_class)) continue;
-              const int row = lroundf((lv_obj_get_style_y(label, LV_PART_MAIN) / ${sy}f - 28) / 24);
+              int row = lroundf((lv_obj_get_style_y(label, LV_PART_MAIN) / ${sy}f - 28) / 24);
+              if (row >= 3) row = 7 - row;  // swap Info and Design
               lv_obj_set_y(label, lroundf((26 + 20 * row) * ${sy}f));
               lv_obj_remove_flag(label, LV_OBJ_FLAG_HIDDEN);
             }
@@ -824,10 +825,10 @@ script:
                   - script.execute:
                       id: open_menu
                       m: !lambda "return id(ui_page) == 3 ? 1 : 0;"
-                      s: !lambda "return id(ui_page) == 3 ? 3 : 0;"
+                      s: !lambda "return id(ui_page) != 3 ? 0 : id(ui).count() > 1 ? 4 : 3;"
 
   # Click on a tile. Main menu: settings, back to the playing source, or play a station.
-  # Settings: back, equalizer page, edit the dim time, info page, next UI.
+  # Settings: back, equalizer page, edit the dim time, next UI (with more than one), info page.
   - id: menu_click
     then:
       - if:
@@ -880,11 +881,11 @@ script:
                             else:
                               - if:
                                   condition:
-                                    lambda: "return id(menu_sel) == 3;"
+                                    lambda: "return id(menu_sel) == 3 && id(ui).count() > 1;"
                                   then:
-                                    - script.execute: open_info
-                                  else:
                                     - lambda: id(ui).next();
+                                  else:
+                                    - script.execute: open_info
 
   # Equalizer page (ui_page 4): bass, mid and treble as vertical sliders.
   # Turn selects a band, click switches to editing (accent colour), turn changes it.
@@ -1438,7 +1439,7 @@ lvgl:
               - label: {text: "Info", x: "${(34*sx)|round|int}", y: "${(100*sy)|round|int}", text_font: f13m, text_color: 0xFFFFFF}
               - label: {text: "", x: "${(136*sx)|round|int}", y: "${(100*sy)|round|int}", text_font: ti16, text_color: 0x787880}
               - label: {text: "\uEB01", hidden: true, x: "${(12*sx)|round|int}", y: "${(124*sy)|round|int}", text_font: ti16, text_color: 0xFFFFFF}
-              - label: {text: "Oberfläche", hidden: true, x: "${(34*sx)|round|int}", y: "${(124*sy)|round|int}", text_font: f13m, text_color: 0xFFFFFF}
+              - label: {text: "Design", hidden: true, x: "${(34*sx)|round|int}", y: "${(124*sy)|round|int}", text_font: f13m, text_color: 0xFFFFFF}
               # The pill lies above the rows and holds a dark copy of them in set_ink, shifted against
               # the pill so the copy lines up with the rows. The rows themselves are never recoloured.
               - obj:
@@ -1475,7 +1476,7 @@ lvgl:
                           - label: {text: "Info", x: "${(34*sx)|round|int}", y: "${(100*sy)|round|int}", text_font: f13m, text_color: 0x060608}
                           - label: {text: "", x: "${(136*sx)|round|int}", y: "${(100*sy)|round|int}", text_font: ti16, text_color: 0x46464E}
                           - label: {text: "\uEB01", hidden: true, x: "${(12*sx)|round|int}", y: "${(124*sy)|round|int}", text_font: ti16, text_color: 0x060608}
-                          - label: {text: "Oberfläche", hidden: true, x: "${(34*sx)|round|int}", y: "${(124*sy)|round|int}", text_font: f13m, text_color: 0x060608}
+                          - label: {text: "Design", hidden: true, x: "${(34*sx)|round|int}", y: "${(124*sy)|round|int}", text_font: f13m, text_color: 0x060608}
 
     # 3: Info, all values on one page. Click or hold returns to the menu.
     - id: info_page

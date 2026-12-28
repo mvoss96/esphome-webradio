@@ -4,8 +4,7 @@
 # Screens and navigation are in components/retro_ui/retro_ui.h; this file connects them to the core.
 #
 # It also uses ui_next and ui_prev for the keys up / down: they change the station on the playing screen and
-# the clock and act like turning the knob everywhere else. It draws in its own task and always stays on
-# screen, so no other UI can be added.
+# the clock and act like turning the knob everywhere else. It draws in its own task.
 
 external_components:
   - source: github://mvoss96/esphome-webradio@touch-ui
@@ -26,7 +25,7 @@ display:
     id: retro_display
     model: T-DISPLAY-S3
     rotation: 90
-    # Updated by the UI task (retro::start) instead of the main loop.
+    # Updated by the UI task (retro::task) instead of the main loop.
     update_interval: never
     auto_clear_enabled: false
     lambda: retro::render(it);
@@ -139,8 +138,11 @@ ui_host:
               call.set_value(x);
               call.perform();
             };
+            if (id(ui).count() > 1) retro::hooks.next_ui = []() { id(ui).next(); };
             retro::backlight_init();
-            retro::start(id(retro_display));
+            retro::show(id(retro_display));
+      on_hide:
+        - lambda: retro::hide();
       on_station_selected:
         - lambda: retro::station_selected(started);
       on_source_changed:

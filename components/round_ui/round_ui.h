@@ -43,11 +43,13 @@ struct Hooks {
   std::function<std::string(const std::string &)> initials;  // of a station name, shown without a logo
   std::function<const lv_image_dsc_t *(int station, int size)> logo;  // RGB565, nullptr while missing
   std::function<const lv_image_dsc_t *()> cover;                      // RGB565, nullptr for none
+  std::function<void()> next_ui;  // show another UI; empty without one, then the list has no entry for it
 };
 extern Hooks hooks;
 
 struct Fonts {
   const lv_font_t *bold20, *bold16, *bold13, *text14, *number44;
+  const lv_font_t *icon24, *icon16;  // U+EB01, a palette
 };
 
 /// Create the widgets on parent (a 240 x 240 page). Later calls do nothing.

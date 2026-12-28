@@ -50,6 +50,9 @@
   .volume { display: flex; align-items: center; gap: 14px; padding: 16px 4px 26px; color: var(--sub); }
   .volume input { flex: 1; accent-color: var(--accent); }
   .volume .value { min-width: 40px; text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }
+  .volume:not(.silent) .cross, .silent .waves { display: none; }
+  .silent input { filter: grayscale(1) opacity(.6); }
+  .silent .value { color: var(--sub); }
   .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
   .tile { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 14px 8px 12px;
           background: var(--row); border: 1px solid var(--line); border-radius: 12px; }
@@ -128,7 +131,7 @@
       <button class="toggle" id="toggle"></button>
     </div>
     <div class="volume">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 8a5 5 0 0 1 0 8M17.7 5a9 9 0 0 1 0 14M6 15H4a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h2l3.5-4.5A.8.8 0 0 1 11 5v14a.8.8 0 0 1-1.5.5L6 15"/></svg>
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15H4a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h2l3.5-4.5A.8.8 0 0 1 11 5v14a.8.8 0 0 1-1.5.5L6 15"/><path class="waves" d="M15 8a5 5 0 0 1 0 8M17.7 5a9 9 0 0 1 0 14"/><path class="cross" d="m15 9 6 6m0-6-6 6"/></svg>
       <input type="range" id="volume" min="0" max="100" value="0">
       <span class="value" id="volume-value"></span>
     </div>
@@ -152,6 +155,7 @@
           <option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option>
           <option value="300">5 min</option>
         </select><span></span></div>
+      <div class="setting" id="design-row" hidden><label for="design">Design</label><select id="design"></select><span></span></div>
     </div>
   </section>
 
@@ -193,7 +197,7 @@ const ICON = {
 let stations = [];     // {name, url, logo}
 // source: '' (nothing plays), 'radio', 'airplay' or 'sendspin'; title/artist as on the display.
 let status = {station: 0, source: '', paused: false, title: '', artist: '', volume: 0, muted: false, ha: false,
-              bass: 6, mid: 0, treble: 0, dim: 15};
+              bass: 6, mid: 0, treble: 0, dim: 15, design: -1, designs: []};
 const SOURCE_NAMES = {airplay: 'AirPlay', sendspin: 'Sendspin'};
 let dirty = false;     // unsaved changes in the manage view
 let found = [];        // last search results
@@ -283,10 +287,16 @@ function renderControl() {
   $('toggle').title = {play: 'Abspielen', stop: 'Stopp', resume: 'Fortsetzen', pause: 'Pause'}[action];
   $('toggle').dataset.action = action;
   if (Date.now() - volumeBusy > 1500) $('volume').value = status.volume;
-  $('volume-value').textContent = status.muted ? 'Stumm' : $('volume').value;
+  showVolume();
   setHtml($('grid'), stations.map((st, i) => `<li>
     <button class="tile${radio && i === status.station ? ' on' : ''}" data-play="${i}">
       ${logo(st)}<div class="name">${esc(st.name)}</div></button></li>`).join(''));
+}
+
+// The slider's value; grey with a crossed out speaker when nothing can be heard.
+function showVolume() {
+  $('volume').parentElement.classList.toggle('silent', status.muted || $('volume').value === '0');
+  $('volume-value').textContent = $('volume').value;
 }
 
 // Replace the content only when it changed, so images are not loaded again on every poll.
@@ -311,7 +321,8 @@ $('toggle').onclick = () => {
 let volumeTimer;
 $('volume').oninput = () => {
   volumeBusy = Date.now();
-  $('volume-value').textContent = $('volume').value;
+  status.muted = false;  // the radio unmutes when the volume changes
+  showVolume();
   if (!volumeTimer) volumeTimer = setTimeout(() => { volumeTimer = null; post('/api/volume', $('volume').value); }, 200);
 };
 
@@ -471,6 +482,9 @@ function renderSettings() {
     $(`eq-${key}-value`).textContent = gain(status[key]);
   }
   $('dim').value = String(status.dim);
+  $('design-row').hidden = status.designs.length < 2;
+  setHtml($('design'), status.designs.map((name, i) => `<option value="${i}">${esc(name)}</option>`).join(''));
+  $('design').value = status.design;
 }
 
 for (const [key] of EQ) {
@@ -479,6 +493,7 @@ for (const [key] of EQ) {
     sendSetting(key, e.target.value);
   };
 }
+$('design').onchange = e => sendSetting('design', e.target.value);
 $('dim').onchange = e => sendSetting('dim', e.target.value);
 $('reset').onclick = () => {
   Object.assign(status, EQ_DEFAULT);

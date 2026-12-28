@@ -663,7 +663,7 @@ void draw_settings() {
     zone(0, y, W, SETTING_H, SETTING, i);
   }
   std::vector<Button> row = {{ICON_BACK, "Zurück", BACK}, {ICON_INFO, "Info", OPEN_INFO}};
-  if (hooks.next_ui) row.push_back({ICON_UI, "Oberfläche", NEXT_UI});
+  if (hooks.next_ui) row.push_back({ICON_UI, "Design", NEXT_UI});
   buttons(H - BAR_H, BAR_H, DARK, WHITE, row);
 }
 
