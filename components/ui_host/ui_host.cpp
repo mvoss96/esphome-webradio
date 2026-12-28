@@ -34,6 +34,14 @@ void UiHost::show(size_t index) {
   this->send(SHOW);
 }
 
+std::vector<std::string> UiHost::choices() const {
+  std::vector<std::string> names;
+  if (this->uis_.size() > 1) {
+    for (const Ui *ui : this->uis_) names.emplace_back(ui->name);
+  }
+  return names;
+}
+
 void UiHost::publish_() {
   ESP_LOGD(TAG, "Showing %s", this->current_()->name);
 #ifdef USE_UI_HOST_SELECT

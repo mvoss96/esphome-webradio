@@ -33,7 +33,7 @@ font:
   - {file: "gfonts://Barlow Semi Condensed@500", id: touch_m34, size: 34, bpp: 4, glyphsets: [GF_Latin_Core]}
   - {file: "gfonts://Barlow Semi Condensed@700", id: touch_n300, size: 300, bpp: 2, glyphs: "0123456789:-"}
   # The code points are named in touch_ui.cpp.
-  - {file: "gfonts://Material Icons", id: touch_i40, size: 40, bpp: 4, glyphs: "\uE034\uE037\uE047\uE050\uE241\uE40A\uE429\uE5C4\uE88E"}
+  - {file: "gfonts://Material Icons", id: touch_i40, size: 40, bpp: 4, glyphs: "\uE034\uE037\uE047\uE050\uE241\uE40A\uE429\uE5C4\uE5CA\uE88E"}
 
 lvgl:
   default_font: touch_m34
@@ -134,7 +134,9 @@ ui_host:
               if (id(airplay_active)) return id(airplay_has_cover) ? id(airplay_cover)->get_lv_image_dsc() : nullptr;
               return id(sendspin_has_cover) ? id(sendspin_cover_art)->get_lv_image_dsc() : nullptr;
             };
-            if (id(ui).count() > 1) touch_ui::hooks.next_ui = []() { id(ui).next(); };
+            touch_ui::hooks.designs = id(ui).choices();
+            touch_ui::hooks.design = id(ui).shown();
+            touch_ui::hooks.show_design = [](int i) { id(ui).show(i); };
             touch_ui::start(id(touch_page)->obj, {id(touch_b270)->get_lv_font(), id(touch_b200)->get_lv_font(),
                                                  id(touch_b150)->get_lv_font(), id(touch_b104)->get_lv_font(),
                                                  id(touch_b56)->get_lv_font(), id(touch_b40)->get_lv_font(),

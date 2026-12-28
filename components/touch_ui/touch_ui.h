@@ -47,7 +47,9 @@ struct Hooks {
   std::function<const lv_image_dsc_t *(int station)> logo;                 // RGB565, nullptr while missing
   std::function<const lv_image_dsc_t *()> cover;                           // RGB565, nullptr for none
   std::function<void()> touched;  // on every touch
-  std::function<void()> next_ui;  // show another UI; empty without one, then the settings have no entry for it
+  std::vector<std::string> designs;       // names of the UIs; empty with only one, then the settings have no entry for them
+  int design = 0;                         // index of this UI
+  std::function<void(int)> show_design;   // show the UI with this index
 };
 extern Hooks hooks;
 

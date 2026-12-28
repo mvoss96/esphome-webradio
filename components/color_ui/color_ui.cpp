@@ -29,6 +29,7 @@ constexpr uint32_t PALETTE[] = {0x1F5FA8, 0xB3262C, 0x16776F, 0x8A3FA0, 0xA8501C
 
 // Bands of the lists.
 constexpr float BAND = 27, BAND_SELECTED = 58;
+constexpr int CHECK_BASE = 7;  // baseline of the check mark below the middle of the band
 
 constexpr int DIM_STEPS[] = {0, 10, 15, 30, 60, 120, 300};
 constexpr uint32_t MENU_MS = 20000, VOLUME_MS = 2000, IDLE_MS = 2000, GLIDE_MS = 160;
@@ -109,7 +110,7 @@ Lines fit(const std::string &s, std::initializer_list<Size> one, std::initialize
 // ---------------- state ----------------
 
 enum Screen { BOOT, CLOCK, PLAY, LIST, VALUE, INFO, OTA };
-enum Menu { STATIONS, SETTINGS, SOUND };
+enum Menu { STATIONS, SETTINGS, SOUND, DESIGNS };
 
 Screen screen = BOOT;
 Menu menu = STATIONS;
@@ -236,11 +237,16 @@ float setting_part(Setting k) {
 
 struct Entry {
   std::string text, value;
+  std::string setting;  // shown above the text while selected, instead of it otherwise
   Look look;
-  bool playing = false;
+  bool playing = false, checked = false;
 };
 
-int entry_count() { return menu == STATIONS ? 1 + station_count() : menu == SETTINGS && hooks.next_ui ? 5 : 4; }
+int entry_count() {
+  if (menu == STATIONS) return 1 + station_count();
+  if (menu == DESIGNS) return 1 + hooks.designs.size();
+  return menu == SETTINGS && !hooks.designs.empty() ? 5 : 4;
+}
 
 Entry entry(int i) {
   Entry e;
@@ -258,12 +264,18 @@ Entry entry(int i) {
   } else if (menu == SOUND) {
     e.text = setting_name((Setting) (i - 1));
     e.value = gain_text(hooks.get((Setting) (i - 1)));
+  } else if (menu == DESIGNS) {
+    e.text = hooks.designs[i - 1];
+    e.checked = i - 1 == hooks.design;
   } else if (i == 2) {
     const auto [number, unit] = dim_text();
     e.text = setting_name(DIM);
     e.value = unit.empty() ? number : number + " " + unit;
+  } else if (i == 1 || i == entry_count() - 1) {
+    e.text = i == 1 ? "Klang" : "Info";
   } else {
-    e.text = i == 1 ? "Klang" : i == entry_count() - 1 ? "Info" : "Design";
+    e.text = hooks.designs[hooks.design];
+    e.setting = "Design";
   }
   return e;
 }
@@ -468,13 +480,23 @@ void draw_list() {
       bars(W - MARGIN - 11, centre + 5, ink, !s.paused);
       width -= 17;
     }
-    if (selected) {
+    if (e.checked) {
+      canvas.text(W - MARGIN + 2, centre + CHECK_BASE, "\U000F012C", font.check, ink, RIGHT);
+      width -= 24;
+    }
+    if (selected && !e.setting.empty()) {
+      canvas.text(MARGIN, centre - 7, e.setting, font.medium15, ink);
+      canvas.text(MARGIN, centre + 18, cut(e.text, font.bold25, width), font.bold25, ink);
+    } else if (selected && menu == DESIGNS) {
+      // One size for all names, so that the check mark does not make one of them smaller.
+      canvas.text(MARGIN, centre + 7, cut(e.text, font.bold21, width), font.bold21, ink);
+    } else if (selected) {
       const Lines l = fit(e.text, {{font.bold35, 35}, {font.bold29, 29}, {font.bold25, 25}}, {{font.bold25, 25}, {font.bold21, 21}, {font.bold17, 17}}, width);
       const int step = lroundf(l.size * 0.95f), n = l.lines.size();
       for (int k = 0; k < n; k++)
         canvas.text(MARGIN, lroundf(centre + l.size * 0.35f - step * (n - 1) / 2.0f) + step * k, l.lines[k], l.font, ink);
     } else {
-      canvas.text(MARGIN, centre + 6, cut(e.text, font.medium17, width), font.medium17, ink);
+      canvas.text(MARGIN, centre + 6, cut(e.setting.empty() ? e.text : e.setting, font.medium17, width), font.medium17, ink);
     }
     canvas.clip_none();
   }
@@ -634,8 +656,10 @@ void click() {
     if (menu == STATIONS) {
       if (sel == 0) open_list(SETTINGS, 1);
       else hooks.play(sel - 1);
-    } else if (sel == 0) {
+    } else if (sel == 0 || (menu == DESIGNS && sel - 1 == hooks.design)) {
       hold();
+    } else if (menu == DESIGNS) {
+      hooks.show_design(sel - 1);
     } else if (menu == SOUND) {
       open_value((Setting) (sel - 1));
     } else if (sel == 1) {
@@ -643,7 +667,7 @@ void click() {
     } else if (sel == 2) {
       open_value(DIM);
     } else if (sel < entry_count() - 1) {
-      hooks.next_ui();
+      open_list(DESIGNS, 1 + hooks.design);
     } else {
       open(INFO);
     }
@@ -664,7 +688,7 @@ void hold() {
   } else if (screen == LIST) {
     if (menu == STATIONS) home();
     else if (menu == SETTINGS) open_list(STATIONS, 0);
-    else open_list(SETTINGS, 1);
+    else open_list(SETTINGS, menu == DESIGNS ? 3 : 1);
   }
 }
 

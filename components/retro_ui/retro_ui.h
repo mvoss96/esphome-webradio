@@ -402,7 +402,9 @@ struct Hooks {
   std::function<void(int)> volume_step;  // +1 / -1 = 5 %
   std::function<void()> stop, pause_toggle;
   std::function<void(Setting, float)> set;
-  std::function<void()> next_ui;  // show another UI; empty without one, then SETUP has no entry for it
+  std::vector<std::string> designs;       // names of the UIs; empty with only one, then SETUP has no entry for them
+  int design = 0;                         // index of this UI
+  std::function<void(int)> show_design;   // show the UI with this index
 };
 inline Hooks hooks;
 
@@ -471,11 +473,11 @@ inline void backlight_init() {
 }
 
 // ---------------- navigation state ----------------
-enum Screen { HOME, MENU, STATIONS, SETUP, EDIT, INFO };
+enum Screen { HOME, MENU, STATIONS, SETUP, EDIT, INFO, DESIGNS };
 enum Edit { EDIT_DIM, EDIT_BRIGHTNESS, EDIT_EQ };
 
 inline Screen screen = HOME;
-inline int sel = 0;            // entry of MENU, SETUP, INFO; station in STATIONS
+inline int sel = 0;            // entry of MENU, SETUP, INFO, DESIGNS; station in STATIONS
 inline Edit edit = EDIT_DIM;   // what EDIT changes
 inline int edit_part = 0;      // brightness: 0 on, 1 standby; EQ: band 0..2
 inline float edit_old[2] = {};  // values on entry, restored by hold
@@ -521,7 +523,7 @@ inline bool show_playing(const State &s) {
 
 // Entries of the main menu; the playing source only while AirPlay or Sendspin plays.
 struct Entry {
-  const char *name, *text;
+  std::string name, text;
 };
 inline std::vector<Entry> menu_entries(const State &s) {
   std::vector<Entry> e{{"STATION", "CHOOSE A STATION"}};
@@ -534,7 +536,7 @@ inline std::vector<Entry> menu_entries(const State &s) {
 // Entries of SETUP; DESIGN only with another UI.
 inline std::vector<Entry> setup_entries() {
   std::vector<Entry> e{{"EQUALIZER", "BASS, MID, HIGH"}, {"DIM", ""}, {"BRIGHT", ""}, {"GRID", ""}};
-  if (hooks.next_ui) e.push_back({"DESIGN", "RETRO"});
+  if (!hooks.designs.empty()) e.push_back({"DESIGN", up(hooks.designs[hooks.design])});
   e.push_back({"INFO", "IP, WIFI, VERSION"});
   return e;
 }
@@ -633,6 +635,10 @@ inline void turn(int dir) {
       sel = pmod(sel + dir, INFO_COUNT);
       scroll_t0 = esphome::millis();
       break;
+    case DESIGNS:
+      sel = pmod(sel + dir, hooks.designs.size());
+      scroll_t0 = esphome::millis();
+      break;
     case EDIT:
       if (edit == EDIT_DIM) {
         hooks.set(DIM, DIM_STEPS[std::max(0, std::min(DIM_COUNT - 1, dim_index(s.dim_after) + dir))]);
@@ -672,6 +678,8 @@ inline void key(int dir) {
   scroll_t0 = key_t0;
 }
 
+inline void hold();
+
 // Knob click (ui_enter).
 inline void click() {
   Guard g(lock);
@@ -706,8 +714,11 @@ inline void click() {
       else if (sel == 1) open_edit(s, EDIT_DIM);
       else if (sel == 2) open_edit(s, EDIT_BRIGHTNESS);
       else if (sel == 3) hooks.set(GRID, s.grid ? 0 : 1);
-      else if (sel < setup_last()) hooks.next_ui();
-      else {
+      else if (sel < setup_last()) {
+        screen = DESIGNS;
+        sel = hooks.design;
+        scroll_t0 = esphome::millis();
+      } else {
         screen = INFO;
         sel = 0;
       }
@@ -715,6 +726,10 @@ inline void click() {
     case INFO:
       screen = SETUP;
       sel = setup_last();
+      break;
+    case DESIGNS:
+      if (sel == hooks.design) hold();
+      else hooks.show_design(sel);
       break;
     case EDIT:
       // EQ: next band, round and round; the others: next value, then accept.
@@ -757,6 +772,10 @@ inline void hold() {
     case INFO:
       screen = SETUP;
       sel = setup_last();
+      break;
+    case DESIGNS:
+      screen = SETUP;
+      sel = setup_last() - 1;
       break;
     case EDIT:
       // DIM and brightness: discard; EQ keeps its values.
@@ -946,10 +965,18 @@ inline void screen_setup(const State &s) {
       snprintf(buf, sizeof(buf), "%s", s.grid ? "LIGHT" : "OFF");
       break;
     default:
-      snprintf(buf, sizeof(buf), "%s", e[sel].text);
+      snprintf(buf, sizeof(buf), "%s", e[sel].text.c_str());
   }
   line(buf);
   index_bar(e.size(), sel);
+}
+
+inline void screen_designs(const State &s) {
+  const int n = hooks.designs.size();
+  status_row(s, "DESIGN", std::to_string(sel + 1) + "/" + std::to_string(n));
+  big(up(hooks.designs[sel]));
+  if (sel == hooks.design) line("ACTIVE");
+  index_bar(n, sel);
 }
 
 inline void screen_edit(const State &s) {
@@ -1142,6 +1169,7 @@ inline void render(esphome::display::Display &it) {
       case SETUP: screen_setup(s); break;
       case EDIT: screen_edit(s); break;
       case INFO: screen_info(s); break;
+      case DESIGNS: screen_designs(s); break;
     }
   // A volume change on a menu screen (encoder set to volume): the overlay below that screen's status row.
   if (!ota && s.wifi && screen != HOME && volume_shown()) {

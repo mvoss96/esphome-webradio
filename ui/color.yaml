@@ -33,6 +33,8 @@ font:
   - {file: "gfonts://Barlow Semi Condensed@700", id: color_n74, size: 74, bpp: 4, glyphs: "0123456789+-."}
   # Mute symbol (Material Design Icons "volume-mute").
   - {file: {type: web, url: "https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf"}, id: color_mute, size: 88, bpp: 4, glyphs: ["󰝟"]}
+  # Check mark (Material Design Icons "check").
+  - {file: {type: web, url: "https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf"}, id: color_check, size: 20, bpp: 4, glyphs: ["\U000F012C"]}
 
 lvgl:
   default_font: color_m15
@@ -131,13 +133,16 @@ ui_host:
               if (id(airplay_active)) return id(airplay_has_cover) ? id(airplay_cover)->get_lv_image_dsc() : nullptr;
               return id(sendspin_has_cover) ? id(sendspin_cover_art)->get_lv_image_dsc() : nullptr;
             };
-            if (id(ui).count() > 1) color_ui::hooks.next_ui = []() { id(ui).next(); };
+            color_ui::hooks.designs = id(ui).choices();
+            color_ui::hooks.design = id(ui).shown();
+            color_ui::hooks.show_design = [](int i) { id(ui).show(i); };
             color_ui::start(id(color_page)->obj, {id(color_b58)->get_lv_font(), id(color_b46)->get_lv_font(),
                                                   id(color_b35)->get_lv_font(), id(color_b29)->get_lv_font(),
                                                   id(color_b25)->get_lv_font(), id(color_b21)->get_lv_font(),
                                                   id(color_b17)->get_lv_font(), id(color_m17)->get_lv_font(),
                                                   id(color_m15)->get_lv_font(), id(color_n92)->get_lv_font(),
-                                                  id(color_n74)->get_lv_font(), id(color_mute)->get_lv_font()});
+                                                  id(color_n74)->get_lv_font(), id(color_mute)->get_lv_font(),
+                                                  id(color_check)->get_lv_font()});
             color_ui::show();
         - lvgl.page.show: color_page
         - script.execute: display_wake
