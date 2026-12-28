@@ -338,6 +338,38 @@ void render(const Carousel &c, const std::vector<Item> &items, int sel,
   }
 }
 
+void render_designs(lv_obj_t *body, const std::vector<std::string> &names, int shown, int sel,
+                    const lv_font_t *text_font, const lv_font_t *icon_font) {
+  static const int VISIBLE = 4, ROW = 24;
+  lv_obj_clean(body);
+  const int first = std::max(0, sel - (VISIBLE - 1));
+  for (int i = first; i <= (int) names.size() && i < first + VISIBLE; i++) {
+    const int y = ROW * (1 + i - first);
+    if (i == sel) {
+      lv_obj_t *pill = lv_obj_create(body);
+      lv_obj_remove_style_all(pill);
+      lv_obj_set_pos(pill, scale_x(4), scale_y(y));
+      lv_obj_set_size(pill, scale_x(152), scale_y(ROW));
+      lv_obj_set_style_radius(pill, LV_RADIUS_CIRCLE, 0);
+      lv_obj_set_style_bg_color(pill, lv_color_hex(TEXT), 0);
+      lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
+    }
+    auto label = [&](const char *text, int x, const lv_font_t *font) {
+      lv_obj_t *l = lv_label_create(body);
+      lv_label_set_text(l, text);
+      lv_obj_set_pos(l, scale_x(x), scale_y(y + 4));
+      lv_obj_set_style_text_font(l, font, 0);
+      lv_obj_set_style_text_color(l, lv_color_hex(i == sel ? BG : TEXT), 0);
+      return l;
+    };
+    if (i == 0) label(ICON_BACK, 12, icon_font);
+    else if (i - 1 == shown) label(ICON_CHECK, 12, icon_font);
+    lv_obj_t *name = label(i == 0 ? "Zurück" : names[i - 1].c_str(), 34, text_font);
+    lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_size(name, scale_x(114), lv_font_get_line_height(text_font));
+  }
+}
+
 void settle_in(lv_obj_t *body) {
   lv_anim_delete(body, nullptr);
   lv_obj_set_y(body, scale_y(10));

@@ -44,7 +44,7 @@ globals:
     restore_value: false
     initial_value: '5'
 
-  # Carousel: menu (0 main, 1 settings), selected tile, index of the first
+  # Carousel: menu (0 main, 1 settings, 2 designs), selected tile, index of the first
   # station tile in the main menu, and whether a value is being edited.
   - id: menu
     type: int
@@ -610,7 +610,7 @@ script:
             const int n = (int) id(station_names).size();
             return 1 + std::max(0, std::min(n - 1, (int) id(station_index)));
 
-  # Open a carousel: m = 0 main menu, 1 settings; s = selected tile.
+  # Open a carousel: m = 0 main menu, 1 settings, 2 designs; s = selected tile.
   - id: open_menu
     parameters:
       m: int
@@ -644,20 +644,26 @@ script:
           then:
             - lvgl.page.show: settings_page
           else:
-            - lvgl.page.show: carousel_page
+            - if:
+                condition:
+                  lambda: "return m == 2;"
+                then:
+                  - lvgl.page.show: design_page
+                else:
+                  - lvgl.page.show: carousel_page
       - script.execute: menu_timeout
 
   # Menu transition, the same for every menu page: the page appears at once and settles in. Main
   # menu: the side tiles slide the last 12 px inwards, the centre tile the last 10 px upwards and
-  # the name fades in. Settings: the list slides the last 10 px up. The short travel looks smooth
+  # the name fades in. Settings and designs: the list slides the last 10 px up. The short travel looks smooth
   # even at the 20-25 frames per second the device reaches while audio plays.
   - id: menu_settle
     parameters:
       m: int
     then:
       - lambda: |-
-          if (m == 1) {
-            esphome::radio_ui::settle_in(id(set_body));
+          if (m != 0) {
+            esphome::radio_ui::settle_in(m == 1 ? id(set_body) : id(design_body));
             return;
           }
           auto step = [](void *, int32_t g) {
@@ -690,6 +696,11 @@ script:
           else:
             - lambda: |-
                 using namespace esphome::radio_ui;
+                if (id(menu) == 2) {
+                  render_designs(id(design_body), id(ui).choices(), id(ui).shown(), id(menu_sel), id(f13m)->get_lv_font(),
+                                 id(ti16)->get_lv_font());
+                  return;
+                }
                 auto icon = [](const char *ic, const std::string &label, const std::string &sub) {
                   Item i;
                   i.kind = Item::ICON;
@@ -781,7 +792,9 @@ script:
       dir: int
     then:
       - lambda: |-
-          const int n = id(menu) == 0 ? id(menu_first) + (int) id(station_names).size() : id(ui).count() > 1 ? 5 : 4;
+          const int n = id(menu) == 0   ? id(menu_first) + (int) id(station_names).size()
+                        : id(menu) == 2 ? 1 + (int) id(ui).count()
+                                        : id(ui).count() > 1 ? 5 : 4;
           id(menu_sel) = std::max(0, std::min(n - 1, id(menu_sel) + dir));
 
   # Info page: all values on one page.
@@ -804,7 +817,7 @@ script:
       - lvgl.page.show: info_page
       - script.execute: menu_timeout
 
-  # One level up: settings go to the main menu, info to the settings, the main menu goes home.
+  # One level up: settings go to the main menu, info and designs to the settings, the main menu goes home.
   - id: menu_back
     then:
       - if:
@@ -824,11 +837,11 @@ script:
                 else:
                   - script.execute:
                       id: open_menu
-                      m: !lambda "return id(ui_page) == 3 ? 1 : 0;"
-                      s: !lambda "return id(ui_page) != 3 ? 0 : id(ui).count() > 1 ? 4 : 3;"
+                      m: !lambda "return id(ui_page) == 3 || id(menu) == 2 ? 1 : 0;"
+                      s: !lambda "return id(menu) == 2 ? 3 : id(ui_page) != 3 ? 0 : id(ui).count() > 1 ? 4 : 3;"
 
   # Click on a tile. Main menu: settings, back to the playing source, or play a station.
-  # Settings: back, equalizer page, edit the dim time, next UI (with more than one), info page.
+  # Settings: back, or settings_click. Designs: back, or show the design; the one already shown also goes back.
   - id: menu_click
     then:
       - if:
@@ -862,30 +875,45 @@ script:
           else:
             - if:
                 condition:
-                  lambda: "return id(menu_sel) == 0;"
+                  lambda: "return id(menu_sel) == 0 || (id(menu) == 2 && id(menu_sel) - 1 == id(ui).shown());"
                 then:
                   - script.execute: menu_back
                 else:
                   - if:
                       condition:
-                        lambda: "return id(menu_sel) == 1;"
+                        lambda: "return id(menu) == 2;"
                       then:
-                        - script.execute: open_eq
+                        - lambda: id(ui).show(id(menu_sel) - 1);
                       else:
-                        - if:
-                            condition:
-                              lambda: "return id(menu_sel) == 2;"
-                            then:
-                              - lambda: "id(menu_edit) = !id(menu_edit);"
-                              - script.execute: render_menu
-                            else:
-                              - if:
-                                  condition:
-                                    lambda: "return id(menu_sel) == 3 && id(ui).count() > 1;"
-                                  then:
-                                    - lambda: id(ui).next();
-                                  else:
-                                    - script.execute: open_info
+                        - script.execute: settings_click
+
+  # Click on a row of the settings below "Zurück": equalizer page, edit the dim time, designs (with more than one
+  # UI), info page.
+  - id: settings_click
+    then:
+      - if:
+          condition:
+            lambda: "return id(menu_sel) == 1;"
+          then:
+            - script.execute: open_eq
+          else:
+            - if:
+                condition:
+                  lambda: "return id(menu_sel) == 2;"
+                then:
+                  - lambda: "id(menu_edit) = !id(menu_edit);"
+                  - script.execute: render_menu
+                else:
+                  - if:
+                      condition:
+                        lambda: "return id(menu_sel) == 3 && id(ui).count() > 1;"
+                      then:
+                        - script.execute:
+                            id: open_menu
+                            m: 2
+                            s: !lambda "return 1 + id(ui).shown();"
+                      else:
+                        - script.execute: open_info
 
   # Equalizer page (ui_page 4): bass, mid and treble as vertical sliders.
   # Turn selects a band, click switches to editing (accent colour), turn changes it.
@@ -1135,7 +1163,7 @@ script:
           char buf[40];
           snprintf(buf, sizeof(buf), "%02d:%02d", t.hour, t.minute);
           lv_label_set_text(id(lbl_idle_time), buf);
-          for (lv_obj_t *l : {id(hdr_time_main), id(hdr_time_set), id(hdr_time_info), id(hdr_time_eq)})
+          for (lv_obj_t *l : {id(hdr_time_main), id(hdr_time_set), id(hdr_time_design), id(hdr_time_info), id(hdr_time_eq)})
             lv_label_set_text(l, buf);
           lv_label_set_text(id(lbl_idle_day), DAYS[t.day_of_week - 1]);
           snprintf(buf, sizeof(buf), "%d. %s", t.day_of_month, MONTHS[t.month - 1]);
@@ -1166,8 +1194,8 @@ font:
   - {file: "gfonts://Montserrat@500", id: f24t, size: "${(24*sf)|round|int}", bpp: 4, glyphsets: [GF_Latin_Core]}
   - {file: "gfonts://Montserrat", id: f44r, size: "${(44*sf)|round|int}", bpp: 4, glyphs: "0123456789:-"}
 
-  # Tabler line icons of the settings list: back, equalizer, dim, info, chevron, palette.
-  - {file: {type: web, url: '${tabler_font}'}, id: ti16, size: "${(16*sf)|round|int}", bpp: 4, glyphs: ["", "", "", "", "", "\uEB01"]}
+  # Tabler line icons of the settings list: back, equalizer, dim, info, chevron, palette, check mark.
+  - {file: {type: web, url: '${tabler_font}'}, id: ti16, size: "${(16*sf)|round|int}", bpp: 4, glyphs: ["", "", "", "", "", "\uEB01", "\uEA5E"]}
   # Main menu icons: settings, cast; the radio on the startup page (ti40 only).
   - {file: {type: web, url: '${tabler_font}'}, id: ti24, size: "${(24*sf)|round|int}", bpp: 4, glyphs: ["", ""]}
   - {file: {type: web, url: '${tabler_font}'}, id: ti40, size: "${(40*sf)|round|int}", bpp: 4, glyphs: ["", "", ""]}
@@ -1440,6 +1468,7 @@ lvgl:
               - label: {text: "", x: "${(136*sx)|round|int}", y: "${(100*sy)|round|int}", text_font: ti16, text_color: 0x787880}
               - label: {text: "\uEB01", hidden: true, x: "${(12*sx)|round|int}", y: "${(124*sy)|round|int}", text_font: ti16, text_color: 0xFFFFFF}
               - label: {text: "Design", hidden: true, x: "${(34*sx)|round|int}", y: "${(124*sy)|round|int}", text_font: f13m, text_color: 0xFFFFFF}
+              - label: {text: "Karussell", hidden: true, x: "${(80*sx)|round|int}", y: "${(124*sy)|round|int}", width: "${(68*sx)|round|int}", text_align: RIGHT, text_font: f12m, text_color: 0xC4C4CC}
               # The pill lies above the rows and holds a dark copy of them in set_ink, shifted against
               # the pill so the copy lines up with the rows. The rows themselves are never recoloured.
               - obj:
@@ -1477,6 +1506,23 @@ lvgl:
                           - label: {text: "", x: "${(136*sx)|round|int}", y: "${(100*sy)|round|int}", text_font: ti16, text_color: 0x46464E}
                           - label: {text: "\uEB01", hidden: true, x: "${(12*sx)|round|int}", y: "${(124*sy)|round|int}", text_font: ti16, text_color: 0x060608}
                           - label: {text: "Design", hidden: true, x: "${(34*sx)|round|int}", y: "${(124*sy)|round|int}", text_font: f13m, text_color: 0x060608}
+                          - label: {text: "Karussell", hidden: true, x: "${(80*sx)|round|int}", y: "${(124*sy)|round|int}", width: "${(68*sx)|round|int}", text_align: RIGHT, text_font: f12m, text_color: 0x060608}
+
+    # 2 with menu 2: the designs as a list, see radio_ui::render_designs.
+    - id: design_page
+      styles: page_style
+      scrollable: false
+      widgets:
+        - label: {text: "Design", x: "${(8*sx)|round|int + corner_inset}", y: "${(4*sy)|round|int}", text_font: f13m, text_color: 0xFFFFFF}
+        - label: {id: hdr_time_design, text: "", x: "${(112*sx)|round|int - corner_inset}", y: "${(5*sy)|round|int}", width: "${(40*sx)|round|int}", text_align: RIGHT, text_font: f12m, text_color: 0xC4C4CC}
+        - obj:
+            id: design_body
+            styles: plain
+            x: 0
+            y: 0
+            width: "${(160*sx)|round|int}"
+            height: "${(128*sy)|round|int}"
+            scrollable: false
 
     # 3: Info, all values on one page. Click or hold returns to the menu.
     - id: info_page

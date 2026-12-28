@@ -53,9 +53,9 @@ font:
   - {file: "gfonts://Montserrat@700", id: round_b13, size: 13, bpp: 4, glyphsets: [GF_Latin_Core]}
   - {file: "gfonts://Montserrat@500", id: round_t14, size: 14, bpp: 4, glyphsets: [GF_Latin_Core]}
   - {file: "gfonts://Montserrat@500", id: round_n44, size: 44, bpp: 4, glyphs: "0123456789"}
-  # Tabler line icon of the entry "Design": palette, for the selected row and the others.
-  - {file: {type: web, url: "https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.50.0/dist/fonts/tabler-icons.ttf"}, id: round_i24, size: 24, bpp: 4, glyphs: ["\uEB01"]}
-  - {file: {type: web, url: "https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.50.0/dist/fonts/tabler-icons.ttf"}, id: round_i16, size: 16, bpp: 4, glyphs: ["\uEB01"]}
+  # Tabler line icons of the designs: palette and check mark, for the selected row and the others.
+  - {file: {type: web, url: "https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.50.0/dist/fonts/tabler-icons.ttf"}, id: round_i24, size: 24, bpp: 4, glyphs: ["\uEB01", "\uEA5E"]}
+  - {file: {type: web, url: "https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.50.0/dist/fonts/tabler-icons.ttf"}, id: round_i16, size: 16, bpp: 4, glyphs: ["\uEB01", "\uEA5E"]}
 
 lvgl:
   displays: round_display
@@ -142,7 +142,9 @@ ui_host:
               if (id(airplay_active)) return id(airplay_has_cover) ? id(airplay_cover)->get_lv_image_dsc() : nullptr;
               return id(sendspin_has_cover) ? id(sendspin_cover_art)->get_lv_image_dsc() : nullptr;
             };
-            if (id(ui).count() > 1) round_ui::hooks.next_ui = []() { id(ui).next(); };
+            round_ui::hooks.designs = id(ui).choices();
+            round_ui::hooks.design = id(ui).shown();
+            round_ui::hooks.show_design = [](int i) { id(ui).show(i); };
             round_ui::start(id(round_page)->obj, {id(round_b20)->get_lv_font(), id(round_b16)->get_lv_font(),
                                                   id(round_b13)->get_lv_font(), id(round_t14)->get_lv_font(),
                                                   id(round_n44)->get_lv_font(), id(round_i24)->get_lv_font(),

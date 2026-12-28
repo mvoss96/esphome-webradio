@@ -138,7 +138,9 @@ ui_host:
               call.set_value(x);
               call.perform();
             };
-            if (id(ui).count() > 1) retro::hooks.next_ui = []() { id(ui).next(); };
+            retro::hooks.designs = id(ui).choices();
+            retro::hooks.design = id(ui).shown();
+            retro::hooks.show_design = [](int i) { id(ui).show(i); };
             retro::backlight_init();
             retro::show(id(retro_display));
       on_hide:

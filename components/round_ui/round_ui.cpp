@@ -25,7 +25,7 @@ constexpr uint32_t BAR_TRACK = 0x55585F;
 constexpr int BAR_W = 140;  // progress bar of a track
 
 // Station list: the selected station in the middle on a bar, two neighbours above and below. With another UI
-// the entry "Design" comes before the first station.
+// the entry "Design" comes before the first station; it opens the same list with the designs.
 constexpr uint32_t SELECTED = 0x202028;
 struct RowLayout {
   int offset;  // from the selected station
@@ -301,19 +301,22 @@ lv_obj_t *cover, *arc, *play_layer, *progress, *clock_layer, *number_layer, *sel
 Label source, title, artist, bottom;  // startup, playing and update screen
 Label elapsed, remaining, loudness;   // of a track
 Label date, number, number_unit, no_stations;
+Label design_name;  // of this UI, below the selected entry "Design"
 Disc art;
 Row rows[std::size(ROWS)];
 Picture cover_pic;
 
 constexpr int DESIGN = -1, UNDRAWN = -2;
-int sel = 0;              // selected station or DESIGN
+bool choosing = false;    // the list shows the designs instead of the stations
+int sel = 0;              // selected station or DESIGN; while choosing the selected design
 int shown_sel = UNDRAWN;  // entry drawn as selected
 std::string art_key;     // what the playing screen shows
 int clock_minute = -1;   // minute the hands show
 
 int station_count() { return s.stations != nullptr ? (int) s.stations->size() : 0; }
-int first_entry() { return hooks.next_ui ? DESIGN : 0; }
-int last_entry() { return std::max(first_entry(), station_count() - 1); }
+int first_entry() { return choosing || hooks.designs.empty() ? 0 : DESIGN; }
+int entry_end() { return choosing ? (int) hooks.designs.size() : station_count(); }
+int last_entry() { return std::max(first_entry(), entry_end() - 1); }
 std::string station_name(int i) { return i >= 0 && i < station_count() ? (*s.stations)[i] : ""; }
 
 void point(float r, float deg, float &x, float &y) {
@@ -385,6 +388,7 @@ std::string time_text(float seconds) {
 
 void open(Screen next) {
   if (next == SELECT) {
+    choosing = false;
     sel = std::clamp(s.station, 0, std::max(0, station_count() - 1));
     shown_sel = UNDRAWN;
     menu.set(20000);
@@ -392,6 +396,13 @@ void open(Screen next) {
   if (next == PLAY) idle.set(2000);
   screen = next;
   art_key.clear();
+}
+
+/// Show the designs in the list, or the stations with the entry "Design" selected.
+void choose_design(bool on) {
+  open(SELECT);
+  choosing = on;
+  sel = on ? hooks.design : DESIGN;
 }
 
 void home() { open(s.playing || connecting.running() ? PLAY : CLOCK); }
@@ -524,7 +535,7 @@ void draw_hands(lv_event_t *e) {
 
 void draw_select() {
   set_ring(NO_RING);
-  const int stations = station_count(), first = first_entry(), n = stations - first;
+  const int end = entry_end(), first = first_entry(), n = end - first;
   no_stations.set(n == 0 ? "Keine Sender" : "");
   show(selected_bar, n > 0);
   show(scroll, n > 1);
@@ -532,19 +543,20 @@ void draw_select() {
   if (sel == shown_sel && !logos_event) return;
   shown_sel = sel;
   for (size_t i = 0; i < std::size(ROWS); i++) {
-    const int station = sel + ROWS[i].offset;
-    const bool on = station >= first && station < stations;
-    const std::string text = station == DESIGN && on ? "Design" : station_name(station);
+    const int entry = sel + ROWS[i].offset;
+    const bool on = entry >= first && entry < end;
+    const std::string text = !on ? "" : entry == DESIGN ? "Design" : choosing ? hooks.designs[entry] : station_name(entry);
     show(rows[i].disc.box, on);
-    if (on && station == DESIGN)
-      rows[i].disc.set_text("\uEB01", ROWS[i].offset == 0 ? font.icon24 : font.icon16);
+    if (on && (choosing || entry == DESIGN))
+      rows[i].disc.set_text(choosing && entry == hooks.design ? "\uEA5E" : "\uEB01", ROWS[i].offset == 0 ? font.icon24 : font.icon16);
     else if (on)
-      rows[i].disc.set(station, text);
+      rows[i].disc.set(entry, text);
     Label &name = rows[i].name;
     const int h = ROWS[i].offset == 0 ? fit(name, text, {font.bold20, font.bold16, font.bold13}, 1)
                                       : fit(name, text, {font.text14}, 1);
-    lv_obj_set_y(name.o, ROWS[i].y - h / 2);
+    lv_obj_set_y(name.o, ROWS[i].y - h / 2 - (entry == DESIGN && ROWS[i].offset == 0 ? 8 : 0));
   }
+  design_name.set(sel == DESIGN ? hooks.designs[hooks.design] : "");
   if (n > 1) {
     const int mark = std::max(5, SCROLL_SPAN / n);
     const int start = (SCROLL_SPAN - mark) * (sel - first) / (n - 1);
@@ -656,6 +668,9 @@ void start(lv_obj_t *parent, const Fonts &fonts) {
     lv_obj_set_x(name.o, l.x + l.logo / 2 + 9);
     lv_obj_set_style_text_align(name.o, LV_TEXT_ALIGN_LEFT, 0);
   }
+  design_name.create(select_layer, CENTER + 2, ROWS[2].width, font.text14, SUB);
+  lv_obj_set_x(design_name.o, ROWS[2].x + ROWS[2].logo / 2 + 9);
+  lv_obj_set_style_text_align(design_name.o, LV_TEXT_ALIGN_LEFT, 0);
   scroll = make_arc(select_layer, 234, 4, TRACK);
   lv_arc_set_rotation(scroll, 360 - SCROLL_SPAN / 2);
   lv_arc_set_bg_angles(scroll, 0, SCROLL_SPAN);
@@ -729,8 +744,11 @@ void turn(int dir) {
 void click() {
   if (screen == CLOCK || screen == PLAY) {
     open(SELECT);
+  } else if (screen == SELECT && choosing) {
+    if (sel == hooks.design) choose_design(false);
+    else hooks.show_design(sel);
   } else if (screen == SELECT && sel == DESIGN) {
-    hooks.next_ui();
+    choose_design(true);
   } else if (screen == SELECT && station_count() > 0) {
     hooks.play(sel);
   }
@@ -738,7 +756,8 @@ void click() {
 
 void hold() {
   if (screen == SELECT) {
-    home();
+    if (choosing) choose_design(false);
+    else home();
   } else if (screen == PLAY) {
     connecting.on = false;
     hooks.stop();

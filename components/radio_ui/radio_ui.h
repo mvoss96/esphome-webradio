@@ -46,6 +46,8 @@ static const char *const ICON_CPU = "";
 static const char *const ICON_VOLUME = "";
 static const char *const ICON_MUTE = "";
 
+static const char *const ICON_CHECK = "\uEA5E";
+
 /// One tile of the main menu.
 struct Item {
   enum Kind { ICON, STATION };
@@ -104,6 +106,11 @@ std::string gain_text(float value);
 /// Station logos use the display buffer slots 0 (centre), 1 (left) and 2 (right).
 void render(const Carousel &c, const std::vector<Item> &items, int sel,
             station_logos::StationLogos *logos, const std::vector<std::string> &names);
+
+/// Draw the list of designs into body: "Zurück" and the names, a check mark at the shown one.
+/// sel is the selected row; four rows fit, further ones scroll.
+void render_designs(lv_obj_t *body, const std::vector<std::string> &names, int shown, int sel,
+                    const lv_font_t *text_font, const lv_font_t *icon_font);
 
 /// Page transition: body starts 10 px (scaled) lower and slides up in 220 ms (ease out).
 void settle_in(lv_obj_t *body);

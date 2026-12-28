@@ -1,6 +1,7 @@
 // Holds the radio's UIs, shows one of them and passes the core's events and the input on to it.
 // A UI only displays the current state of the core, so it can be brought on screen at any time.
 #pragma once
+#include <string>
 #include <vector>
 
 #include "esphome/core/automation.h"
@@ -46,10 +47,10 @@ class UiHost {
   void start();
   /// Hide the shown UI and show another one.
   void show(size_t index);
-  /// Show the next UI of the list.
-  void next() { this->show((this->shown_ + 1) % this->uis_.size()); }
   size_t count() const { return this->uis_.size(); }
   const char *name(size_t index) const { return this->uis_[index]->name; }
+  /// Names of the UIs to choose from; empty with only one.
+  std::vector<std::string> choices() const;
   /// Index of the UI on screen, -1 before start() and without UIs.
   int shown() const { return this->shown_; }
 

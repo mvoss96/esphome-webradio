@@ -41,7 +41,7 @@ constexpr uint32_t VOLUME_MS = 120;  // shortest time between two volume changes
 
 // Code points of Material Icons.
 constexpr uint16_t ICON_LIST = 0xE241, ICON_STOP = 0xE047, ICON_PLAY = 0xE037, ICON_PAUSE = 0xE034, ICON_VOLUME = 0xE050,
-                   ICON_SETTINGS = 0xE429, ICON_BACK = 0xE5C4, ICON_INFO = 0xE88E, ICON_UI = 0xE40A;
+                   ICON_SETTINGS = 0xE429, ICON_BACK = 0xE5C4, ICON_INFO = 0xE88E, ICON_UI = 0xE40A, ICON_CHECK = 0xE5CA;
 
 // ---------------- small helpers ----------------
 
@@ -173,7 +173,7 @@ void icon(int x, int y, uint16_t code, const lv_font_t *font, uint32_t color) {
 
 // ---------------- state ----------------
 
-enum Screen { BOOT, CLOCK, PLAY, STATIONS, SETTINGS, INFO, OTA };
+enum Screen { BOOT, CLOCK, PLAY, STATIONS, SETTINGS, INFO, DESIGNS, OTA };
 
 Screen screen = BOOT;
 State s;
@@ -340,14 +340,15 @@ void pick_volume(float part) {
 
 /// What a touch does.
 enum Action {
-  NOTHING, HIDE, VOLUME, SETTING, STATION, START, STOP, PAUSE, RESUME, BACK, OPEN_STATIONS, OPEN_SETTINGS, OPEN_INFO, NEXT_UI
+  NOTHING, HIDE, VOLUME, SETTING, STATION, START, STOP, PAUSE, RESUME, BACK, OPEN_STATIONS, OPEN_SETTINGS, OPEN_INFO,
+  OPEN_DESIGNS, DESIGN
 };
 
 /// A part of the screen that reacts to a touch; drawing the screen creates them.
 struct Zone {
   lv_area_t area{};
   Action action = NOTHING;
-  int index = 0;  // station or setting
+  int index = 0;  // station, setting or design
 };
 std::vector<Zone> zones;
 
@@ -399,7 +400,7 @@ void act(const Zone &z) {
     case PAUSE: hooks.pause(true); break;
     case RESUME: hooks.pause(false); break;
     case BACK:
-      if (screen == INFO) open(SETTINGS);
+      if (screen == INFO || screen == DESIGNS) open(SETTINGS);
       else home(true);
       break;
     case OPEN_STATIONS:
@@ -408,7 +409,11 @@ void act(const Zone &z) {
       break;
     case OPEN_SETTINGS: open(SETTINGS); break;
     case OPEN_INFO: open(INFO); break;
-    case NEXT_UI: hooks.next_ui(); break;
+    case OPEN_DESIGNS: open(DESIGNS); break;
+    case DESIGN:
+      if (z.index == hooks.design) open(SETTINGS);
+      else hooks.show_design(z.index);
+      break;
     default: break;
   }
 }
@@ -663,8 +668,24 @@ void draw_settings() {
     zone(0, y, W, SETTING_H, SETTING, i);
   }
   std::vector<Button> row = {{ICON_BACK, "Zurück", BACK}, {ICON_INFO, "Info", OPEN_INFO}};
-  if (hooks.next_ui) row.push_back({ICON_UI, "Design", NEXT_UI});
+  if (!hooks.designs.empty()) row.push_back({ICON_UI, "Design", OPEN_DESIGNS});
   buttons(H - BAR_H, BAR_H, DARK, WHITE, row);
+}
+
+/// One row for each design, a check mark at this one.
+void draw_designs() {
+  canvas.rect(0, 0, W, H, DARK);
+  const int n = hooks.designs.size(), rows = std::max(n, (H - BAR_H) / SETTING_H);
+  for (int i = 0; i < n; i++) {
+    const int y = i * (H - BAR_H) / rows, h = (i + 1) * (H - BAR_H) / rows - y, middle = y + h / 2;
+    if (pressed(DESIGN, i)) canvas.rect(0, y, W, h - 2, mix(DARK, WHITE, 0.2f));
+    canvas.text(MARGIN, middle + 10, cut(hooks.designs[i], font.bold30, TEXT_W - 60), font.bold30, WHITE);
+    if (i == hooks.design) icon(W - MARGIN - 20, middle, ICON_CHECK, font.icons40, WHITE);
+    canvas.rect(0, y + h - 2, W, 2, line_on(DARK, WHITE));
+    zone(0, y, W, h, DESIGN, i);
+  }
+  buttons(H - BAR_H, BAR_H, DARK, WHITE, {{ICON_BACK, "Zurück", BACK}});
+  canvas.rect(0, H - BAR_H - 1, W, 2, line_on(DARK, WHITE));
 }
 
 void draw_info() {
@@ -690,6 +711,7 @@ void draw() {
     case STATIONS: draw_stations(); break;
     case SETTINGS: draw_settings(); break;
     case INFO: draw_info(); break;
+    case DESIGNS: draw_designs(); break;
     case OTA: break;
   }
   canvas.commit();
@@ -749,7 +771,7 @@ void sync() {
   if (selected_event) {
     selected_event = false;
     connecting.set(15000);
-    if (screen == STATIONS || screen == SETTINGS || screen == INFO) panel.jump(0);
+    if (screen == STATIONS || screen == SETTINGS || screen == INFO || screen == DESIGNS) panel.jump(0);
     if (screen != BOOT && screen != OTA) screen = PLAY;
   }
   if (s.playing) {
@@ -786,6 +808,7 @@ void sync() {
     case STATIONS:
     case SETTINGS:
     case INFO:
+    case DESIGNS:
       if (!menu_open.running()) home(false);
       break;
     case OTA:

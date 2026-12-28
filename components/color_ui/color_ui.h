@@ -47,7 +47,9 @@ struct Hooks {
   std::function<std::vector<std::pair<std::string, std::string>>()> info;  // name and value of each line
   std::function<const lv_image_dsc_t *(int station)> logo;                 // RGB565, nullptr while missing
   std::function<const lv_image_dsc_t *()> cover;                           // RGB565, nullptr for none
-  std::function<void()> next_ui;  // show another UI; empty without one, then the settings have no entry for it
+  std::vector<std::string> designs;       // names of the UIs; empty with only one, then the settings have no entry for them
+  int design = 0;                         // index of this UI
+  std::function<void(int)> show_design;   // show the UI with this index
 };
 extern Hooks hooks;
 
@@ -57,6 +59,7 @@ struct Fonts {
   const lv_font_t *number92;  // digits
   const lv_font_t *number74;  // digits and + - .
   const lv_font_t *mute;      // U+F075F, a speaker with a cross
+  const lv_font_t *check;     // U+F012C, a check mark
 };
 
 /// Create the drawing area on parent (a 160 x 128 page). Later calls do nothing.

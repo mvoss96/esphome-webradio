@@ -81,10 +81,10 @@ List two UI packages to switch between them while the radio runs:
       - displays/st7735-160x128.yaml
 ```
 
-The Home Assistant select "Design", the entry "Design" on the device and the settings of the web page change the UI;
-with only one UI none of them appears. The choice survives a restart; the first UI in the list is shown until one is
-picked. `ui/lvgl.yaml` and `ui/color.yaml` can be combined on the 160×128 display; `ui/round.yaml` and `ui/retro.yaml`
-bring their own display.
+The Home Assistant select "Design", the list behind the entry "Design" on the device and the settings of the web page
+change the UI; with only one UI none of them appears. The choice survives a restart; the first UI in the list is shown
+until one is picked. `ui/lvgl.yaml` and `ui/color.yaml` can be combined on the 160×128 display; `ui/round.yaml` and
+`ui/retro.yaml` bring their own display.
 
 A UI only displays the state of the core. Its package adds an entry to `ui_host`:
 
@@ -224,7 +224,7 @@ of the packages in `displays/` only the ST7735 fits it.
 |--------|-------|------|-------|------|
 | Clock | Analog clock with date | Volume | Station list | – |
 | Now playing | Station: logo, name and volume ring. Track: cover, title, artist, progress bar and times; the volume ring appears after a change | Volume | Station list | Stop, then station list |
-| Station list | Five stations with logo and name, the selected one in the middle; a mark at the right edge shows the position in the list. With several UIs the entry "Design" comes before the first station | Move | Play the station or show the next UI | Back to the clock or playing screen |
+| Station list | Five stations with logo and name, the selected one in the middle; a mark at the right edge shows the position in the list. With several UIs the entry "Design" comes before the first station | Move | Play the station or list the UIs | Back to the clock or playing screen |
 
 It has no other settings: equalizer and dim time are set on the web page or in Home Assistant.
 
@@ -240,7 +240,7 @@ touch and a speaker amplifier on one board. `displays/jc8048w550.yaml` holds all
 | Now playing | Station: its name on the colour of its logo. Track: cover, title and artist | Anywhere: controls |
 | Controls | Volume, "Sender", "Stopp" (station), "Pause" / "Weiter" (track) or "Start" (last station), "Einstellungen"; clock, station or track above them | Drag the volume; above the controls: close them |
 | Stations | Nine tiles in the colours of the stations | Play; drag to scroll with more than nine |
-| Settings | Bass, mid, treble and dim time | Drag a value; info; next UI |
+| Settings | Bass, mid, treble and dim time | Drag a value; info; list of UIs |
 
 The first touch only opens the controls and brightens the display. They close after 6 s without a touch, the other
 screens after 20 s. A slider moves by the distance of the finger, wherever in its row the drag starts, so a tap never
