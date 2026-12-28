@@ -31,6 +31,8 @@ font:
   - {file: "gfonts://Barlow Semi Condensed@500", id: color_m15, size: 15, bpp: 4, glyphsets: [GF_Latin_Core]}
   - {file: "gfonts://Barlow Semi Condensed@700", id: color_n92, size: 92, bpp: 4, glyphs: "0123456789"}
   - {file: "gfonts://Barlow Semi Condensed@700", id: color_n74, size: 74, bpp: 4, glyphs: "0123456789+-."}
+  # Mute symbol (Material Design Icons "volume-mute").
+  - {file: {type: web, url: "https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf"}, id: color_mute, size: 88, bpp: 4, glyphs: ["󰝟"]}
 
 lvgl:
   default_font: color_m15
@@ -135,7 +137,7 @@ ui_host:
                                                   id(color_b25)->get_lv_font(), id(color_b21)->get_lv_font(),
                                                   id(color_b17)->get_lv_font(), id(color_m17)->get_lv_font(),
                                                   id(color_m15)->get_lv_font(), id(color_n92)->get_lv_font(),
-                                                  id(color_n74)->get_lv_font()});
+                                                  id(color_n74)->get_lv_font(), id(color_mute)->get_lv_font()});
             color_ui::show();
         - lvgl.page.show: color_page
         - script.execute: display_wake

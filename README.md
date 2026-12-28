@@ -81,9 +81,10 @@ List two UI packages to switch between them while the radio runs:
       - displays/st7735-160x128.yaml
 ```
 
-The Home Assistant select "Oberfläche" and the last entry of each UI's settings change the UI. The choice survives a
-restart; the first UI in the list is shown until one is picked. `ui/lvgl.yaml` and `ui/color.yaml` can be combined on the
-160×128 display; `ui/round.yaml` and `ui/retro.yaml` bring their own display.
+The Home Assistant select "Design", the entry "Design" on the device and the settings of the web page change the UI;
+with only one UI none of them appears. The choice survives a restart; the first UI in the list is shown until one is
+picked. `ui/lvgl.yaml` and `ui/color.yaml` can be combined on the 160×128 display; `ui/round.yaml` and `ui/retro.yaml`
+bring their own display.
 
 A UI only displays the state of the core. Its package adds an entry to `ui_host`:
 
@@ -223,9 +224,9 @@ of the packages in `displays/` only the ST7735 fits it.
 |--------|-------|------|-------|------|
 | Clock | Analog clock with date | Volume | Station list | – |
 | Now playing | Station: logo, name and volume ring. Track: cover, title, artist, progress bar and times; the volume ring appears after a change | Volume | Station list | Stop, then station list |
-| Station list | Five stations with logo and name, the selected one in the middle; a mark at the right edge shows the position in the list | Move | Play the station | Back to the clock or playing screen |
+| Station list | Five stations with logo and name, the selected one in the middle; a mark at the right edge shows the position in the list. With several UIs the entry "Design" comes before the first station | Move | Play the station or show the next UI | Back to the clock or playing screen |
 
-It has no settings pages: equalizer and dim time are set on the web page or in Home Assistant.
+It has no other settings: equalizer and dim time are set on the web page or in Home Assistant.
 
 ### Touch UI
 
@@ -258,7 +259,7 @@ API used by the page:
 
 | Request | Body / response |
 |---------|-----------------|
-| `GET /api/status` | JSON: `station`, `source` (`""`, `radio`, `airplay`, `sendspin`), `paused`, `live` (a station or a stream without an end), `title`, `artist`, `volume`, `muted`, `ha`, `bass`, `mid`, `treble`, `dim`, `cover` (id of the cover, 0 for none), `page` (id of the served page; an open page reloads when it changes) |
+| `GET /api/status` | JSON: `station`, `source` (`""`, `radio`, `airplay`, `sendspin`), `paused`, `live` (a station or a stream without an end), `title`, `artist`, `volume`, `muted`, `ha`, `bass`, `mid`, `treble`, `dim`, `design` (index of the UI on screen, -1 without one), `designs` (names of the UIs), `cover` (id of the cover, 0 for none), `page` (id of the served page; an open page reloads when it changes) |
 | `GET /api/cover` | the cover the display shows, as BMP |
 | `GET /api/stations` | one `name<TAB>stream-url<TAB>logo-url` line per station |
 | `POST /api/stations` | same text format; replaces the list |
@@ -267,7 +268,7 @@ API used by the page:
 | `POST /api/stop` | – |
 | `POST /api/pause` | – (AirPlay and Sendspin) |
 | `POST /api/resume` | – |
-| `POST /api/setting` | `key=value` lines; keys `bass`, `mid`, `treble` (dB), `dim` (seconds) |
+| `POST /api/setting` | `key=value` lines; keys `bass`, `mid`, `treble` (dB), `dim` (seconds), `design` (index of the UI) |
 
 To work on the page without flashing, serve it from the repo and let it talk to a running radio:
 
@@ -298,7 +299,7 @@ Actions:
 |-----------|---------|
 | `equalizer` | Speaker platform with biquad filters between the media player and the I²S speaker. |
 | `station_logos` | Looks up station logos (radio-browser.info), resizes them via wsrv.nl, stores them in the `logos` flash partition and scales only the logos on screen into display buffers. |
-| `ui_host` | Shows one of the UIs, passes the core's events and the input on to it and adds the select "Oberfläche". |
+| `ui_host` | Shows one of the UIs, passes the core's events and the input on to it and adds the select "Design". |
 | `radio_ui` | C++ helpers for the LVGL pages: main menu carousel, playing background, page transition. |
 | `color_ui` | Screens and navigation of `ui/color.yaml`. |
 | `round_ui` | Screens and navigation of `ui/round.yaml`. |

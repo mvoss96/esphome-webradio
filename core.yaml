@@ -4,7 +4,7 @@
 #
 # UIs. Each UI package adds an entry to ui_host with a name and automations (on_<event>). The host shows one of
 # them, passes the events below on to it only, and remembers the choice. With more than one UI, the select
-# "Oberfläche" and an entry in the settings of each UI switch between them. The core never touches UI state.
+# "Design" and an entry in the settings of each UI switch between them. The core never touches UI state.
 #
 #   show                      The UI comes on screen: at boot, before the speaker warm-up, the EQ restore and
 #                             load_stations, and whenever it is picked. It has to display the current state,
@@ -63,7 +63,7 @@ substitutions:
 esphome:
   project:
     name: mvoss.web-radio
-    version: "1.26.0"
+    version: "1.27.0"
   on_boot:
     # Before the Sendspin component's setup (priority 200), which reserves the cover memory.
     - priority: 600
@@ -157,7 +157,10 @@ radio_web:
              (int) lroundf(player->volume * 100), player->is_muted() ? "true" : "false",
              esphome::api::global_api_server->is_connected() ? "true" : "false",
              id(eq_bass).state, id(eq_mid).state, id(eq_treble).state, (int) id(dim_after).state);
-    return std::string(buf) + "\"title\":" + json_text(title) + ",\"artist\":" + json_text(artist) + "}";
+    std::string designs;
+    for (size_t i = 0; i < id(ui).count(); i++) designs += (i ? "," : "") + json_text(id(ui).name(i));
+    return std::string(buf) + "\"design\":" + std::to_string(id(ui).shown()) + ",\"designs\":[" + designs +
+           "],\"title\":" + json_text(title) + ",\"artist\":" + json_text(artist) + "}";
   # The cover the display shows, for the page.
   cover: !lambda |-
     if (!id(is_now_playing) || id(radio_active)) return nullptr;
@@ -182,9 +185,13 @@ radio_web:
     - media_player.pause: media_player_sendspin
   on_resume:
     - media_player.play: media_player_sendspin
-  # Settings from the web page: bass, mid, treble (dB) and dim (seconds).
+  # Settings from the web page: bass, mid, treble (dB), dim (seconds) and design (index of the UI).
   on_setting:
     - lambda: |-
+        if (key == "design") {
+          if (value >= 0) id(ui).show((size_t) value);
+          return;
+        }
         esphome::number::Number *num = nullptr;
         if (key == "bass") num = id(eq_bass);
         else if (key == "mid") num = id(eq_mid);
@@ -285,7 +292,7 @@ globals:
 ui_host:
   id: ui
   select:
-    name: "Oberfläche"
+    name: "Design"
 
 wifi:
   # Without power saving the radio answers in a few ms instead of 200-2000 ms; MA and the Home tile need that.

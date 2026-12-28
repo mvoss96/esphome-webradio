@@ -1,6 +1,6 @@
 // Amber dot-matrix UI of the web radio for the LilyGO T-Display-S3 (320 x 170): a 106 x 56 virtual screen,
 // each dot 2 x 2 pixels on a 3-pixel pitch. ui/retro.yaml fills `hooks`, calls the input functions and
-// render() from the display lambda, which the UI task (start()) updates; screens and navigation live here.
+// render() from the display lambda, which the UI task (show()) updates; screens and navigation live here.
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -402,6 +402,7 @@ struct Hooks {
   std::function<void(int)> volume_step;  // +1 / -1 = 5 %
   std::function<void()> stop, pause_toggle;
   std::function<void(Setting, float)> set;
+  std::function<void()> next_ui;  // show another UI; empty without one, then SETUP has no entry for it
 };
 inline Hooks hooks;
 
@@ -412,7 +413,7 @@ inline State read() {
 }
 
 // ---------------- main loop and UI task ----------------
-// The screen is drawn by its own task (start()), so it keeps moving while the main loop stalls, e.g. for
+// The screen is drawn by its own task (show()), so it keeps moving while the main loop stalls, e.g. for
 // seconds while the media player cancels a stream that is still connecting. The main loop runs the
 // inputs and the hooks; sync() hands the radio's state to the task. `lock` guards everything both use.
 inline std::recursive_mutex lock;
@@ -530,8 +531,16 @@ inline std::vector<Entry> menu_entries(const State &s) {
   return e;
 }
 
-inline const char *const SETUP_ENTRIES[] = {"EQUALIZER", "DIM", "BRIGHT", "GRID", "INFO"};
-inline const int SETUP_COUNT = 5, INFO_COUNT = 5;
+// Entries of SETUP; DESIGN only with another UI.
+inline std::vector<Entry> setup_entries() {
+  std::vector<Entry> e{{"EQUALIZER", "BASS, MID, HIGH"}, {"DIM", ""}, {"BRIGHT", ""}, {"GRID", ""}};
+  if (hooks.next_ui) e.push_back({"DESIGN", "RETRO"});
+  e.push_back({"INFO", "IP, WIFI, VERSION"});
+  return e;
+}
+inline int setup_last() { return setup_entries().size() - 1; }
+
+inline const int INFO_COUNT = 5;
 
 // ---------------- hooks from the core ----------------
 inline void station_selected(bool started) {
@@ -617,7 +626,7 @@ inline void turn(int dir) {
       scroll_t0 = esphome::millis();
       break;
     case SETUP:
-      sel = pmod(sel + dir, SETUP_COUNT);
+      sel = pmod(sel + dir, setup_entries().size());
       scroll_t0 = esphome::millis();
       break;
     case INFO:
@@ -697,6 +706,7 @@ inline void click() {
       else if (sel == 1) open_edit(s, EDIT_DIM);
       else if (sel == 2) open_edit(s, EDIT_BRIGHTNESS);
       else if (sel == 3) hooks.set(GRID, s.grid ? 0 : 1);
+      else if (sel < setup_last()) hooks.next_ui();
       else {
         screen = INFO;
         sel = 0;
@@ -704,7 +714,7 @@ inline void click() {
       break;
     case INFO:
       screen = SETUP;
-      sel = 4;
+      sel = setup_last();
       break;
     case EDIT:
       // EQ: next band, round and round; the others: next value, then accept.
@@ -746,7 +756,7 @@ inline void hold() {
       break;
     case INFO:
       screen = SETUP;
-      sel = 4;
+      sel = setup_last();
       break;
     case EDIT:
       // DIM and brightness: discard; EQ keeps its values.
@@ -922,12 +932,10 @@ inline std::string dim_text(int sec) {
 
 inline void screen_setup(const State &s) {
   status_row(s, "SETUP");
-  big(SETUP_ENTRIES[sel]);
+  const auto e = setup_entries();
+  big(e[sel].name);
   char buf[48];
   switch (sel) {
-    case 0:
-      snprintf(buf, sizeof(buf), "BASS, MID, HIGH");
-      break;
     case 1:
       snprintf(buf, sizeof(buf), "%s", s.dim_after <= 0 ? "NEVER" : ("AFTER " + dim_text(s.dim_after)).c_str());
       break;
@@ -938,10 +946,10 @@ inline void screen_setup(const State &s) {
       snprintf(buf, sizeof(buf), "%s", s.grid ? "LIGHT" : "OFF");
       break;
     default:
-      snprintf(buf, sizeof(buf), "IP, WIFI, VERSION");
+      snprintf(buf, sizeof(buf), "%s", e[sel].text);
   }
   line(buf);
-  index_bar(SETUP_COUNT, sel);
+  index_bar(e.size(), sel);
 }
 
 inline void screen_edit(const State &s) {
@@ -1052,7 +1060,7 @@ inline void screen_boot(const State &s) {
 // gap (halo of a lit dot or grid line) in the right column and bottom row. The display keeps its buffer
 // between frames (auto_clear_enabled: false), so only cells whose dot changed are written.
 inline bool shown[VH][VW];
-inline int shown_grid = -1;
+inline int shown_grid = -1;  // -1: draw everything
 
 inline void paint_cell(esphome::display::Display &it, int x, int y, bool lit, bool grid) {
   using esphome::Color;
@@ -1149,6 +1157,9 @@ inline void render(esphome::display::Display &it) {
   set_backlight(standby ? s.bl_standby : s.bl_on);
 }
 
+// False while another UI is on screen; the task then leaves the display alone.
+inline bool visible = false;
+
 #ifdef ESP_PLATFORM
 // The UI task: one display update every FRAME_MS on core 1, above the audio tasks (priority 2) and the
 // main loop (1). The display has update_interval: never, so nothing else draws on it.
@@ -1156,12 +1167,31 @@ inline void task(void *display) {
   auto *d = static_cast<esphome::display::Display *>(display);
   TickType_t next = xTaskGetTickCount();
   for (;;) {
-    d->update();
+    {
+      Guard g(lock);  // hide() returns only after a running update
+      if (visible) d->update();
+    }
     vTaskDelayUntil(&next, pdMS_TO_TICKS(FRAME_MS));
   }
 }
 
-inline void start(esphome::display::Display *d) { xTaskCreatePinnedToCore(task, "retro_ui", 8192, d, 3, nullptr, 1); }
+/// Open the home screen; the first call starts the UI task.
+inline void show(esphome::display::Display *d) {
+  static bool started = false;
+  Guard g(lock);
+  screen = HOME;
+  shown_grid = -1;  // another UI may have drawn on the display
+  visible = true;
+  if (!started) xTaskCreatePinnedToCore(task, "retro_ui", 8192, d, 3, nullptr, 1);
+  started = true;
+}
 #endif
+
+/// Another UI comes on screen.
+inline void hide() {
+  Guard g(lock);
+  visible = false;
+  key_station = -1;  // a station chosen just before must not start when this UI returns
+}
 
 }  // namespace retro
