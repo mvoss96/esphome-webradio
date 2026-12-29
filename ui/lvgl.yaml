@@ -487,6 +487,8 @@ script:
             if (idx < 0 || idx >= (int) names.size()) return;
             name = names[idx];
             sub = "Webradio";
+          } else if (id(udp_active)) {
+            name = "UDP Audio";
           } else {
             const bool air = id(airplay_active);
             name = clean(air ? id(airplay_title).state : id(sendspin_title).state);
@@ -500,7 +502,7 @@ script:
             const lv_image_dsc_t *art = nullptr;
             if (id(radio_active)) art = id(logos)->get(3, id(station_index), ${(64*sf)|round|int}, false);
             else if (id(airplay_active)) art = id(airplay_has_cover) ? id(airplay_cover)->get_lv_image_dsc() : nullptr;
-            else art = id(sendspin_has_cover) ? id(sendspin_cover_art)->get_lv_image_dsc() : nullptr;
+            else art = id(sendspin_has_cover) && !id(udp_active) ? id(sendspin_cover_art)->get_lv_image_dsc() : nullptr;
             const lv_image_dsc_t *bd = make_backdrop(art);
             if (bd != nullptr) {
               lv_image_set_src(id(now_bg), bd);
@@ -715,15 +717,15 @@ script:
                 const bool playing = id(radio_active) && id(is_now_playing) && idx >= 0 && idx < (int) names.size();
                 std::vector<Item> items;
                 if (id(menu) == 0) {
-                  // One row: settings, the playing source (AirPlay or Sendspin) or the playing station, then the stations.
+                  // One row: settings, the playing source (AirPlay, Sendspin or UDP Audio) or the playing station, then the stations.
                   items.push_back(icon(ICON_SETTINGS, "Einstellungen", ""));
                   if (id(is_now_playing) && !id(radio_active)) {
-                    const bool air = id(airplay_active);
-                    Item i = icon(ICON_CAST, air ? "AirPlay" : "Sendspin", "");
-                    i.letter = air ? "A" : "S";
+                    const bool air = id(airplay_active), udp = id(udp_active);
+                    Item i = icon(ICON_CAST, air ? "AirPlay" : udp ? "UDP Audio" : "Sendspin", "");
+                    i.letter = air ? "A" : udp ? "U" : "S";
                     i.playing = true;
                     if (air && id(airplay_has_cover)) i.cover = id(airplay_cover)->get_lv_image_dsc();
-                    else if (!air && id(sendspin_has_cover)) i.cover = id(sendspin_cover_art)->get_lv_image_dsc();
+                    else if (!air && !udp && id(sendspin_has_cover)) i.cover = id(sendspin_cover_art)->get_lv_image_dsc();
                     items.push_back(i);
                   }
                   id(menu_first) = (int) items.size();
@@ -1288,7 +1290,7 @@ lvgl:
         - image: {id: now_bg, src: sendspin_cover_art, x: 0, y: 0, hidden: true}
         - label: {id: lbl_now_name, text: "", x: "${(8*sx)|round|int}", y: "${(20*sy)|round|int}", width: "${(144*sx)|round|int}", height: "${(58*sy)|round|int}", long_mode: DOT, text_font: f24t, text_color: 0xFFFFFF}
         - label: {id: lbl_now_sub, text: "", x: "${(8*sx)|round|int}", y: "${(80*sy)|round|int}", width: "${(144*sx)|round|int}", height: "${(20*sy)|round|int}", long_mode: DOT, text_font: f16m, text_color: 0xE1E1E8}
-        # Where the audio comes from: the AirPlay sender's device name or "Sendspin" (the component does not report the server name); empty for a station.
+        # Where the audio comes from: the AirPlay sender's device name or "Sendspin" (the component does not report the server name); empty for a station and UDP Audio.
         - label: {id: lbl_now_source, text: "", x: "${(8*sx)|round|int + corner_inset}", y: "${(3*sy)|round|int}", width: "${(120*sx)|round|int - corner_inset}", height: "${(15*sy)|round|int}", long_mode: DOT, text_font: f12m, text_color: 0xC4C4CC, hidden: true}
         - obj:
             id: now_prog

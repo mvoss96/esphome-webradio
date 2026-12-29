@@ -82,7 +82,7 @@ ui_host:
               s.ap_ssid = std::string(wifi::global_wifi_component->get_ap().get_ssid().c_str());
               s.playing = id(is_now_playing);
               s.paused = p->state == media_player::MEDIA_PLAYER_STATE_PAUSED;
-              s.source = id(radio_active) ? retro::RADIO : id(airplay_active) ? retro::AIRPLAY : s.playing ? retro::SENDSPIN : retro::NONE;
+              s.source = id(radio_active) ? retro::RADIO : id(airplay_active) ? retro::AIRPLAY : id(udp_active) ? retro::UDP : s.playing ? retro::SENDSPIN : retro::NONE;
               s.station = id(station_index);
               s.stations = &id(station_names);
               auto secs = [](float ms) { return std::isnan(ms) ? 0.0f : ms / 1000.0f; };

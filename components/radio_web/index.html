@@ -195,10 +195,10 @@ const ICON = {
 };
 
 let stations = [];     // {name, url, logo}
-// source: '' (nothing plays), 'radio', 'airplay' or 'sendspin'; title/artist as on the display.
+// source: '' (nothing plays), 'radio', 'airplay', 'sendspin' or 'udp'; title/artist as on the display.
 let status = {station: 0, source: '', paused: false, title: '', artist: '', volume: 0, muted: false, ha: false,
               bass: 6, mid: 0, treble: 0, dim: 15, design: -1, designs: []};
-const SOURCE_NAMES = {airplay: 'AirPlay', sendspin: 'Sendspin'};
+const SOURCE_NAMES = {airplay: 'AirPlay', sendspin: 'Sendspin', udp: 'UDP Audio'};
 let dirty = false;     // unsaved changes in the manage view
 let found = [];        // last search results
 let volumeBusy = 0;    // time of the last slider movement
@@ -281,8 +281,8 @@ function renderControl() {
   const bars = on ? `<span class="eq${status.paused ? ' rest' : ''}"><i></i><i></i><i></i></span>` : '';
   setHtml($('now-info'), esc(info) + bars);
   $('now-info').className = on ? 'info on' : 'info';
-  // AirPlay and Sendspin pause and resume; a station stops, a live stream cannot be paused.
-  const action = !on ? 'play' : radio ? 'stop' : status.paused ? 'resume' : 'pause';
+  // AirPlay and Sendspin pause and resume; a station and UDP Audio stop, a live stream cannot be paused.
+  const action = !on ? 'play' : radio || status.source === 'udp' ? 'stop' : status.paused ? 'resume' : 'pause';
   $('toggle').innerHTML = {play: ICON.play, stop: ICON.stop, resume: ICON.play, pause: ICON.pause}[action];
   $('toggle').title = {play: 'Abspielen', stop: 'Stopp', resume: 'Fortsetzen', pause: 'Pause'}[action];
   $('toggle').dataset.action = action;

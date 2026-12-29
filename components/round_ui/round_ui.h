@@ -12,7 +12,7 @@ namespace round_ui {
 // Side of the picture on the playing screen (station logo) in pixels; covers are stored at the same size.
 static constexpr int ART = 80;
 
-enum Source { NONE, RADIO, AIRPLAY, SENDSPIN };
+enum Source { NONE, RADIO, AIRPLAY, SENDSPIN, UDP };
 
 /// The radio's state as the screens show it.
 struct State {

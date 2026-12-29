@@ -63,10 +63,11 @@ ui_host:
               s.ap_ssid = std::string(wifi::global_wifi_component->get_ap().get_ssid().c_str());
               s.playing = id(is_now_playing);
               s.paused = p->state == media_player::MEDIA_PLAYER_STATE_PAUSED;
-              // The core keeps radio_active and airplay_active after the end.
+              // The core keeps radio_active, airplay_active and udp_active after the end.
               s.source = !s.playing           ? touch_ui::NONE
                          : id(radio_active)   ? touch_ui::RADIO
                          : id(airplay_active) ? touch_ui::AIRPLAY
+                         : id(udp_active)     ? touch_ui::UDP
                                               : touch_ui::SENDSPIN;
               s.station = id(station_index);
               s.stations = &id(station_names);
@@ -132,7 +133,7 @@ ui_host:
             touch_ui::hooks.logo = [](int station) { return id(logos)->get(0, station, 74, false); };
             touch_ui::hooks.cover = []() -> const lv_image_dsc_t * {
               if (id(airplay_active)) return id(airplay_has_cover) ? id(airplay_cover)->get_lv_image_dsc() : nullptr;
-              return id(sendspin_has_cover) ? id(sendspin_cover_art)->get_lv_image_dsc() : nullptr;
+              return id(sendspin_has_cover) && !id(udp_active) ? id(sendspin_cover_art)->get_lv_image_dsc() : nullptr;
             };
             touch_ui::hooks.designs = id(ui).choices();
             touch_ui::hooks.design = id(ui).shown();

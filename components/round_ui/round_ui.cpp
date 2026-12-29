@@ -436,9 +436,9 @@ void draw_play() {
   const bool pending = connecting.running() && (s.source != RADIO || !s.playing);
   if (s.source == NONE && !pending) return;  // keep what played on screen until the clock returns
   const bool radio = pending || s.source == RADIO;
-  const std::string name = radio ? station_name(s.station) : printable(s.title);
+  const std::string name = radio ? station_name(s.station) : s.source == UDP ? "UDP Audio" : printable(s.title);
   const std::string sub = radio ? "" : printable(s.artist);
-  const char *from = s.source == AIRPLAY ? "AIRPLAY" : "SENDSPIN";
+  const char *from = s.source == AIRPLAY ? "AIRPLAY" : s.source == UDP ? "" : "SENDSPIN";
   const std::string key = std::string(radio ? "r" : from) + "\n" + std::to_string(radio ? s.station : 0) + name + "\n" + sub;
   const bool new_picture = radio ? logos_event : cover_event;
   if (key != art_key || new_picture) {

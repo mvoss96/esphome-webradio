@@ -367,7 +367,10 @@ inline void neighbours(const std::string &left, const std::string &right) {
 }
 
 // ---------------- state from the radio ----------------
-enum Source { NONE, RADIO, AIRPLAY, SENDSPIN };
+enum Source { NONE, RADIO, AIRPLAY, SENDSPIN, UDP };
+inline const char *source_name(Source source) {
+  return source == AIRPLAY ? "AIRPLAY" : source == UDP ? "UDP AUDIO" : "SENDSPIN";
+}
 
 // What the screens show, read from the core by hooks.read once per frame and before each input.
 struct State {
@@ -521,14 +524,13 @@ inline bool show_playing(const State &s) {
   return (s.playing || esphome::millis() < connect_until) && !(s.paused && dimmed(s));
 }
 
-// Entries of the main menu; the playing source only while AirPlay or Sendspin plays.
+// Entries of the main menu; the playing source only while no station plays.
 struct Entry {
   std::string name, text;
 };
 inline std::vector<Entry> menu_entries(const State &s) {
   std::vector<Entry> e{{"STATION", "CHOOSE A STATION"}};
-  if (s.playing && s.source == AIRPLAY) e.push_back({"AIRPLAY", "BACK TO PLAYBACK"});
-  if (s.playing && s.source == SENDSPIN) e.push_back({"SENDSPIN", "BACK TO PLAYBACK"});
+  if (s.playing && s.source > RADIO) e.push_back({source_name(s.source), "BACK TO PLAYBACK"});
   e.push_back({"SETUP", "SOUND, DISPLAY, INFO"});
   return e;
 }
@@ -562,7 +564,7 @@ inline void source_changed() {
   Guard g(lock);
   State s = read();
   scroll_t0 = esphome::millis();
-  if (screen == HOME && (s.source == AIRPLAY || s.source == SENDSPIN)) toast_until = scroll_t0 + TOAST_MS;
+  if (screen == HOME && s.source > RADIO) toast_until = scroll_t0 + TOAST_MS;
 }
 
 inline void track_changed() {
@@ -836,7 +838,7 @@ inline void volume_overlay(const State &s) {
   }
   // Second line: what is playing.
   if (s.playing && s.source == RADIO) line(station_name(s, s.station));
-  else if (s.playing) line(s.title.empty() ? (s.source == AIRPLAY ? "AIRPLAY" : "SENDSPIN") : up(s.title));
+  else if (s.playing) line(s.title.empty() ? source_name(s.source) : up(s.title));
   segments(54, 8, mute ? 0 : (int) lroundf(s.volume * BANDS));
 }
 
@@ -860,13 +862,13 @@ inline void screen_radio(const State &s) {
 
 inline void screen_stream(const State &s) {
   std::string right = s.paused ? "PAUSE" : s.len_s > 0 ? "-" + mmss(s.len_s - s.pos_s) : "";
-  status_row(s, s.source == AIRPLAY ? "AIRPLAY" : "SENDSPIN", right);
+  status_row(s, source_name(s.source), right);
   std::string title = up(s.title), artist = up(s.artist);
   if (volume_shown()) {
     volume_overlay(s);
     return;
   }
-  big(title.empty() ? (s.source == AIRPLAY ? "AIRPLAY" : "SENDSPIN") : title);
+  big(title.empty() ? source_name(s.source) : title);
   radio_text(artist);
   spectrum();
   if (s.len_s > 0) progress_line(s.pos_s / s.len_s);
@@ -874,7 +876,7 @@ inline void screen_stream(const State &s) {
 
 // A source takes over: its name big, the sending device in the radio text, the chaser below.
 inline void screen_toast(const State &s) {
-  const char *name = s.source == AIRPLAY ? "AIRPLAY" : "SENDSPIN";
+  const char *name = source_name(s.source);
   status_row(s, name);
   big(name);
   line(s.sender.empty() ? "CONNECTED" : "FROM " + up(s.sender));

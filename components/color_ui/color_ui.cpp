@@ -383,7 +383,7 @@ void draw_track() {
     x = ART + 9;
   }
   canvas.text(W - MARGIN, 20, clock_text(), font.medium15, soft, RIGHT);
-  canvas.text(x, 50, s.source == AIRPLAY ? "AirPlay" : "Sendspin", font.medium15, softer);
+  if (s.source != UDP) canvas.text(x, 50, s.source == AIRPLAY ? "AirPlay" : "Sendspin", font.medium15, softer);
   if (s.paused) {
     canvas.text(x, 68, "Pause", font.bold17, WHITE);
   } else if (timed) {
@@ -397,7 +397,7 @@ void draw_track() {
   } else {
     bars(x + 1, 67, WHITE, true);
   }
-  const std::string title = printable(s.title), artist = printable(s.artist);
+  const std::string title = s.source == UDP ? "UDP Audio" : printable(s.title), artist = printable(s.artist);
   const Lines l = fit(title.empty() ? "Kein Titel" : title, {{font.bold21, 21}, {font.bold17, 17}}, {{font.bold17, 17}}, TEXT_W);
   const bool two = l.lines.size() > 1;
   for (size_t i = 0; i < l.lines.size(); i++) canvas.text(MARGIN, (two ? 90 : 97) + 16 * (int) i, l.lines[i], l.font, WHITE);

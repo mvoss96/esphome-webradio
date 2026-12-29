@@ -522,7 +522,7 @@ void buttons(int y, int h, uint32_t bg, uint32_t ink, const std::vector<Button> 
 /// The volume and the buttons; y is the upper edge.
 void draw_controls(int y, uint32_t bg, uint32_t ink) {
   Button playback{0, "", NOTHING};
-  if (pending() || (s.playing && s.source == RADIO && !s.paused)) playback = {ICON_STOP, "Stopp", STOP};
+  if (pending() || (s.playing && (s.source == RADIO || s.source == UDP) && !s.paused)) playback = {ICON_STOP, "Stopp", STOP};
   else if (s.playing && s.paused) playback = {ICON_PLAY, "Weiter", RESUME};
   else if (s.playing) playback = {ICON_PAUSE, "Pause", PAUSE};
   else if (s.station >= 0 && s.station < station_count()) playback = {ICON_PLAY, "Start", START};
@@ -566,7 +566,7 @@ void draw_track(uint32_t bg, bool small) {
     x = p.size + (small ? MARGIN : 32);
   }
   const int width = W - x - (has_cover && !small ? 24 : MARGIN);
-  const std::string title = last_title.empty() ? (last_source == AIRPLAY ? "AirPlay" : "Sendspin") : last_title;
+  const std::string title = last_title.empty() ? (last_source == AIRPLAY ? "AirPlay" : last_source == UDP ? "UDP Audio" : "Sendspin") : last_title;
   const Lines head = small       ? fit(title, {{font.bold56, 56, 2}, {font.bold40, 40, 2}, {font.bold30, 30, 3}}, width)
                      : has_cover ? fit(title, {{font.bold56, 56, 4}, {font.bold40, 40, 5}, {font.bold30, 30, 6}}, width)
                                  : fit(title, {{font.bold104, 104, 2}, {font.bold56, 56, 4}, {font.bold40, 40, 5}}, width);

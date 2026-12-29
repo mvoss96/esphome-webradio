@@ -13,7 +13,7 @@ namespace touch_ui {
 // Side of the cover on the playing screen in pixels; covers are stored at the same size.
 static constexpr int ART = 480;
 
-enum Source { NONE, RADIO, AIRPLAY, SENDSPIN };
+enum Source { NONE, RADIO, AIRPLAY, SENDSPIN, UDP };
 enum Setting { BASS, MID, TREBLE, DIM };
 
 /// The radio's state as the screens show it.

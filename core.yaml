@@ -1,4 +1,4 @@
-# ESPHome web radio core: ESP32-S3 with a MAX98357A, station list, Sendspin, AirPlay and the web page.
+# ESPHome web radio core: ESP32-S3 with a MAX98357A, station list, Sendspin, AirPlay, UDP Audio Stream and the web page.
 # It has no display or input code. Use it together with a UI package, e.g. ui/lvgl.yaml,
 # next to the device's name and Wi-Fi/API settings, see example/web-radio.yaml.
 #
@@ -17,7 +17,7 @@
 #                             stored a list).
 #   station_selected          play_station got a valid index. Parameter started (bool): true when the
 #                             station was started, false when it already played.
-#   source_changed            check_source changed radio_active or airplay_active.
+#   source_changed            check_source changed radio_active, airplay_active or udp_active.
 #   play_started              The media player started playing; is_now_playing is true.
 #   paused                    The media player paused.
 #   idle                      The media player went idle; is_now_playing is false.
@@ -63,7 +63,7 @@ substitutions:
 esphome:
   project:
     name: mvoss.web-radio
-    version: "1.28.0"
+    version: "1.29.0"
   on_boot:
     # Before the Sendspin component's setup (priority 200), which reserves the cover memory.
     - priority: 600
@@ -112,6 +112,10 @@ external_components:
   # AirPlay receiver (hub, media source, text sensors, cover image).
   - source: github://mvoss96/esphome-airplay@v0.10.1
     components: [airplay]
+  # UDP Audio Stream: the sound of a PC with a delay of 0.11 to 0.15 seconds.
+  - source: github://mvoss96/udp-audio-stream@main
+    components: [udp_audio_stream]
+    refresh: 10s
 
 # Decoders for the radio streams. FLAC comes from the media pipeline format.
 audio:
@@ -141,9 +145,9 @@ radio_web:
       return out + "\"";
     };
     const bool on = id(is_now_playing);
-    const char *source = !on ? "" : id(radio_active) ? "radio" : id(airplay_active) ? "airplay" : "sendspin";
+    const char *source = !on ? "" : id(radio_active) ? "radio" : id(airplay_active) ? "airplay" : id(udp_active) ? "udp" : "sendspin";
     std::string title, artist;
-    if (on && !id(radio_active)) {
+    if (on && !id(radio_active) && !id(udp_active)) {
       title = id(airplay_active) ? id(airplay_title).state : id(sendspin_title).state;
       artist = id(airplay_active) ? id(airplay_artist).state : id(sendspin_artist).state;
     }
@@ -163,7 +167,7 @@ radio_web:
            "],\"title\":" + json_text(title) + ",\"artist\":" + json_text(artist) + "}";
   # The cover the display shows, for the page.
   cover: !lambda |-
-    if (!id(is_now_playing) || id(radio_active)) return nullptr;
+    if (!id(is_now_playing) || id(radio_active) || id(udp_active)) return nullptr;
     if (id(airplay_active))
       return id(airplay_has_cover) ? static_cast<image::Image *>(id(airplay_cover)) : nullptr;
     return id(sendspin_has_cover) ? static_cast<image::Image *>(id(sendspin_cover_art)) : nullptr;
@@ -263,13 +267,19 @@ globals:
     restore_value: false
     initial_value: 'false'
 
+  # A UDP Audio Stream plays (set by check_source); it has no title, cover or position.
+  - id: udp_active
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+
   # The AirPlay sender has sent a cover for the current track.
   - id: airplay_has_cover
     type: bool
     restore_value: false
     initial_value: 'false'
 
-  # True while a station from the list plays, false for Sendspin.
+  # True while a station from the list plays.
   - id: radio_active
     type: bool
     restore_value: false
@@ -369,8 +379,8 @@ interval:
             if (!sensor->has_state() || sensor->state != value) sensor->publish_state(value);
           };
           const bool on = id(is_now_playing), radio = id(radio_active), air = id(airplay_active);
-          const bool track = on && !radio;
-          publish(id(playing_source), !on ? "" : radio ? "Radio" : air ? "AirPlay" : "Sendspin");
+          const bool udp = id(udp_active), track = on && !radio && !udp;
+          publish(id(playing_source), !on ? "" : radio ? "Radio" : air ? "AirPlay" : udp ? "UDP Audio" : "Sendspin");
           publish(id(playing_title), !track ? "" : air ? id(airplay_title).state : id(sendspin_title).state);
           publish(id(playing_artist), !track ? "" : air ? id(airplay_artist).state : id(sendspin_artist).state);
 
@@ -514,6 +524,10 @@ airplay:
   # Cover kept in PSRAM for the Home app's tile; the default is 256 KB. The display's cover is separate.
   remote_cover_size: 65536
 
+udp_audio_stream:
+  outputs: 1
+  task_stack_in_psram: true
+
 media_source:
   - platform: sendspin
     id: sendspin_source
@@ -525,6 +539,8 @@ media_source:
   - platform: airplay
     id: airplay_source
     output_queue: 400ms
+  - platform: udp_audio_stream
+    id: udp_source
 
 media_player:
   - platform: speaker_source
@@ -537,6 +553,7 @@ media_player:
         - sendspin_source
         - http_source
         - airplay_source
+        - udp_source
     on_state:
       - script.execute: check_source
     on_play:
@@ -681,7 +698,7 @@ text_sensor:
     on_value:
       - if:
           condition:
-            lambda: "return !id(radio_active) && !id(airplay_active);"
+            lambda: "return !id(radio_active) && !id(airplay_active) && !id(udp_active);"
           then:
             - lambda: id(ui).send(ui_host::TRACK_CHANGED);
 
@@ -692,7 +709,7 @@ text_sensor:
     on_value:
       - if:
           condition:
-            lambda: "return !id(radio_active) && !id(airplay_active);"
+            lambda: "return !id(radio_active) && !id(airplay_active) && !id(udp_active);"
           then:
             - lambda: id(ui).send(ui_host::TRACK_CHANGED);
 
@@ -966,6 +983,9 @@ script:
                   - globals.set:
                       id: airplay_active
                       value: 'false'
+                  - globals.set:
+                      id: udp_active
+                      value: 'false'
                   - script.execute: update_live
                   - media_player.play_media:
                       id: media_player_sendspin
@@ -987,12 +1007,12 @@ script:
           const bool air = id(airplay_active);
           const float pos = air ? id(airplay_progress).state : id(sendspin_progress).state;
           const float len = air ? id(airplay_duration).state : id(sendspin_duration).state;
-          if (id(radio_active) || std::isnan(len) || len <= 0) id(progress_live) = true;
+          if (id(radio_active) || id(udp_active) || std::isnan(len) || len <= 0) id(progress_live) = true;
           else if (len != last_len) id(progress_live) = std::fabs(len - pos) < 2000;
           else if (len - pos >= 2000) id(progress_live) = false;
           last_len = len;
 
-  # The only writer of radio_active and airplay_active besides play_station: the source that plays or is
+  # The only writer of radio_active, airplay_active and udp_active besides play_station: the source that plays or is
   # paused. A source only reports that while it has the speaker, so at most one does; while several do
   # (during a change) or none does, nothing changes. Calls ui_source_changed on a change.
   - id: check_source
@@ -1005,14 +1025,15 @@ script:
                 return s->get_state() == S::PLAYING || s->get_state() == S::PAUSED;
               };
               const bool air = busy(id(airplay_source)), spin = busy(id(sendspin_source)),
-                         http = busy(id(http_source));
-              if ((int) air + (int) spin + (int) http != 1)
+                         http = busy(id(http_source)), udp = busy(id(udp_source));
+              if ((int) air + (int) spin + (int) http + (int) udp != 1)
                 return false;
               const bool radio = http, airplay = air;
-              if (radio == id(radio_active) && airplay == id(airplay_active))
+              if (radio == id(radio_active) && airplay == id(airplay_active) && udp == id(udp_active))
                 return false;
               id(radio_active) = radio;
               id(airplay_active) = airplay;
+              id(udp_active) = udp;
               return true;
           then:
             - script.execute: update_live

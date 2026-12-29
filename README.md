@@ -5,6 +5,7 @@ an ST7735 160×128 display and a rotary encoder with push button.
 
 - Internet radio from a station list stored on the device (MP3, Opus and FLAC streams).
 - Sendspin playback, for example from Music Assistant.
+- The sound of a PC over [UDP Audio Stream](https://github.com/mvoss96/udp-audio-stream), 0.11 to 0.15 seconds behind the picture.
 - Display UI built with LVGL: clock, now playing, station carousel with logos, settings, info.
 - Web page on the device for playback control and for adding, renaming and sorting stations.
 - Works without Home Assistant. Home Assistant is optional and only adds entities and actions.
@@ -61,7 +62,7 @@ The firmware is split into packages:
 
 | File | Content |
 |------|---------|
-| `core.yaml` | Audio pipeline and equalizer, station list, Sendspin, AirPlay, media player, web page, Home Assistant actions, time, Wi-Fi and OTA. No display or input code. |
+| `core.yaml` | Audio pipeline and equalizer, station list, Sendspin, AirPlay, UDP Audio Stream, media player, web page, Home Assistant actions, time, Wi-Fi and OTA. No display or input code. |
 | `displays/` | A display with its backlight, for `ui/lvgl.yaml`, `ui/color.yaml` and `ui/touch.yaml`, see [Other displays](#other-displays). |
 | `ui/lvgl.yaml` | "Karussell", the colour LVGL UI: fonts, pages, carousel, station logos. |
 | `ui/color.yaml` | "Senderfarben", the colour field UI: every station fills the screen with the colour of its logo (station logos, screens from the `color_ui` component). Example: `example/color-radio.yaml`. |
@@ -248,8 +249,8 @@ changes a value.
 
 ## Web page
 
-`http://<radio>/` shows what the display shows: the playing station or source (AirPlay, Sendspin) with
-title, artist, cover and the playing bars, a button (stop for a station, pause/resume for AirPlay and Sendspin), the volume
+`http://<radio>/` shows what the display shows: the playing station or source (AirPlay, Sendspin, UDP Audio) with
+title, artist, cover and the playing bars, a button (stop for a station and UDP Audio, pause/resume for AirPlay and Sendspin), the volume
 and a tile per station.
 "Einstellungen" (`/#einstellungen`) sets bass, mid, treble and the dim time.
 "Sender verwalten" (`/#sender`) edits the list: search radio-browser.info, add, rename, drag to sort,
@@ -259,7 +260,7 @@ API used by the page:
 
 | Request | Body / response |
 |---------|-----------------|
-| `GET /api/status` | JSON: `station`, `source` (`""`, `radio`, `airplay`, `sendspin`), `paused`, `live` (a station or a stream without an end), `title`, `artist`, `volume`, `muted`, `ha`, `bass`, `mid`, `treble`, `dim`, `design` (index of the UI on screen, -1 without one), `designs` (names of the UIs), `cover` (id of the cover, 0 for none), `page` (id of the served page; an open page reloads when it changes) |
+| `GET /api/status` | JSON: `station`, `source` (`""`, `radio`, `airplay`, `sendspin`, `udp`), `paused`, `live` (a station or a stream without an end), `title`, `artist`, `volume`, `muted`, `ha`, `bass`, `mid`, `treble`, `dim`, `design` (index of the UI on screen, -1 without one), `designs` (names of the UIs), `cover` (id of the cover, 0 for none), `page` (id of the served page; an open page reloads when it changes) |
 | `GET /api/cover` | the cover the display shows, as BMP |
 | `GET /api/stations` | one `name<TAB>stream-url<TAB>logo-url` line per station |
 | `POST /api/stations` | same text format; replaces the list |
@@ -285,7 +286,7 @@ Optional. The radio does not reboot without an API connection; the info page and
 whether Home Assistant is connected.
 
 The media player entity carries the state, volume and mute only. What plays is in three text sensors,
-empty while nothing plays: "Quelle" (Radio, AirPlay or Sendspin), "Titel" and "Künstler" (of an AirPlay or
+empty while nothing plays: "Quelle" (Radio, AirPlay, Sendspin or UDP Audio), "Titel" and "Künstler" (of an AirPlay or
 Sendspin track). "Sender" is the station picked last, also while something else or nothing plays.
 
 Actions:
